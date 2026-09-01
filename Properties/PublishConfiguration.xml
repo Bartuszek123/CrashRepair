@@ -11,7 +11,7 @@
 
 It probably looks like this: you unsubscribe from a few mods or asset packs, your city still **seems to** work fine, nothing happens for an hour, maybe more... and then the game crashes to desktop (not very good). No error, no nothing, and YOU feel like you just wasted HUNDREDS of hours on a city just for it to get corrupted :( .
 
-The reason? every object that removed content ever placed in your city — cars, props, surfaces, road markings — is still sitting in the save, pointing at something that no longer exists (because you uninstalled the mod). Sooner or later the simulation **touches** one of those broken leftovers and the game goes down (very bad).
+The reason? every object that removed content ever placed in your city (cars, props, surfaces, road markings) is still sitting in the save, pointing at something that no longer exists (because you uninstalled the mod). Sooner or later the simulation **touches** one of those broken leftovers and the game goes down (very bad).
 
 It's exactly what happened to my city, and it's why I made this mod. If your save loads but keeps crashing after you changed your playset, there is a good chance it can be repaired with this mod (yippe!! your save is not gone forever :)).
 
@@ -39,15 +39,15 @@ In the options there is also a **"Repair automatically on load"** toggle. (It's 
 
 # Load menu still asks you to subscribe to a removed asset pack?
 
-Deleting the placed objects is usually enough. The normal repair also takes care of the leftovers that would keep spawning broken objects: a vehicle model you picked for a transit line (the line uses random vehicles of its type again, as when none is chosen), trees you painted on a road (the road gets its default street trees back), and the map's list of required content. The scan result in the options tells you what it found.
+Deleting the placed objects is usually enough. The normal repair also clears the hidden leftovers that keep a removed pack listed as required: a transit line's chosen vehicle (the line uses random vehicles again), trees painted on a road (the default street trees come back), the map's requirement list, the transport statistics the game keeps per station type, and a leftover weather effect (the weather is re-rolled). The scan result in the options tells you what it found.
 
 Sometimes something else still points at the missing content: a company brand, a pending building upgrade, a policy, a service budget, a chirp. For those there is the **"Advanced cleanup"** toggle (off by default). Turn it on and press **"Repair now"** again, it fixes each of them the way the game itself would. When it is on, the automatic repair includes it too. It touches more than placed objects, so leave it off unless you need it. If the scan says a missing asset is held by data this mod doesn't handle (for example another mod's own data), the warning can't be removed by this mod.
 
-Two more things the scan tells you. If a "missing" pack is only **disabled in your playset** (still subscribed), it leaves exactly the same traces as a removed one — the scan result says so; enable the pack instead of repairing if you want to keep its content. And if a missing asset belongs to a pack you still have **enabled**, the pack author removed or renamed it — the objects are just as broken and get repaired the same way, but there is nothing to subscribe to and the pack stays in the save's requirements (it is installed, so the load menu doesn't complain).
+The scan also tells you when a "missing" pack is only **disabled in your playset** (enable it instead of repairing if you want to keep its content), and when a missing asset was removed from a pack you still have **enabled** (repaired the same way, but there is nothing to subscribe to).
 
 # How it works
 
-The game keeps an empty placeholder for every missing asset a save references (most likely so that when you load a save with the wrong playset, it doesn't get fucked). Crash Repair finds all objects pointing at placeholders like that and deletes them through the game's regular bulldoze pipeline (so everything can clean up it's references properly). Only objects whose source content is **verifiably** missing are touched (runtime data the game manages itself (road compositions, effects, paths) is **explicitly** excluded from the scan).
+The game keeps an empty placeholder for every missing asset a save references (most likely so that when you load a save with the wrong playset, it doesn't get fucked). Crash Repair finds all objects pointing at placeholders like that and deletes them through the game's regular bulldoze pipeline (so everything can clean up its references properly). Only objects whose source content is **verifiably** missing are touched (runtime data the game manages itself (road compositions, effects, paths) is **explicitly** excluded from the scan).
 	</LongDescription>
 	<!--Thumbnail-->
 	<Thumbnail Value="Properties/Thumbnail.png" />
@@ -56,15 +56,19 @@ The game keeps an empty placeholder for every missing asset a save references (m
 	<!--Tag, can be set multiple times-->
 	<Tag Value="Code Mod" />
 	<!--Link to the forum post where the mod can be discussed-->
-	<ForumLink Value="" />
+	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/crash-repair-mod.1939342/" />
 	<!--Version of the mod-->
-	<ModVersion Value="1.2.0" />
+	<ModVersion Value="1.2.1" />
 	<!--Recommended version of the base game to use the mod-->
 	<GameVersion Value="1.6.*" />
 	<!--Dependency for the mod, can be set multiple times-->
 	<Dependency Id="" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
 	<ChangeLog>
+v1.2.1
+- The repair also drops the cargo/passenger statistics the game keeps for a missing station type (train, ship and air stations). The game marks that entry as a live reference on every save, so it alone kept the load menu asking for a removed rail pack even after every object was gone.
+- Audited every other place the game marks prefabs as referenced on save; the one remaining gap is covered too: a current or upcoming weather effect from a removed climate/weather mod is cleared and the weather is re-rolled from the map's climate.
+
 v1.2.0
 - The repair now also clears the leftovers that keep spawning broken objects and keep the load menu asking for a removed pack: vehicle models chosen for transit lines, trees painted on roads, and the map's list of required content.
 - New "Advanced cleanup" option (off by default; applies to "Repair now" and, when on, to the automatic repair) for the remaining data that can point at missing content: company brands, pending building upgrades, policies, service budgets and chirps. Each is handled the way the game itself would.
