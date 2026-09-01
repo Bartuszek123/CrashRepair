@@ -1,5 +1,15 @@
 # ChangeLog
 
+## v1.2.1
+- The repair also drops the cargo/passenger statistics the game keeps for a missing station
+  type (train, ship and air stations). The game marks that entry as a live reference on every
+  save, so it alone kept the load menu asking for a removed rail pack even after every object
+  was gone.
+- Audited every other place the game marks prefabs as referenced on save; the one remaining
+  gap is covered too: a current or upcoming weather effect from a removed climate/weather mod
+  (the game only recovers when that entry is empty, not when it is missing) is cleared and the
+  weather is re-rolled from the map's climate.
+
 ## v1.2.0
 - The repair also clears the leftovers that keep spawning broken objects and keep the load
   menu asking for a removed pack: vehicle models chosen for transit lines, trees painted on

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using Colossal.Entities;
 using Colossal.PSI.Environment;
 using Colossal.Serialization.Entities;
@@ -49,6 +50,8 @@ namespace CrashRepair
         private readonly CityConfigurationSystem m_CityConfiguration;
         private readonly ZoneBuiltRequirementSystem m_ZoneBuiltRequirement;
         private readonly ClimateSystem m_Climate;
+        private readonly PlanetarySystem m_Planetary;
+        private readonly TransportUsageTrackSystem m_TransportUsage;
         private readonly EntityArchetype m_RentEventArchetype;
         private readonly EntityQuery m_VehicleModelQuery;
         private readonly EntityQuery m_CompanyQuery;
@@ -73,6 +76,8 @@ namespace CrashRepair
             m_CityConfiguration = cityConfiguration;
             m_ZoneBuiltRequirement = world.GetOrCreateSystemManaged<ZoneBuiltRequirementSystem>();
             m_Climate = world.GetOrCreateSystemManaged<ClimateSystem>();
+            m_Planetary = world.GetOrCreateSystemManaged<PlanetarySystem>();
+            m_TransportUsage = world.GetOrCreateSystemManaged<TransportUsageTrackSystem>();
             m_RentEventArchetype = m_EntityManager.CreateArchetype(
                 ComponentType.ReadWrite<Event>(), ComponentType.ReadWrite<RentersUpdated>());
 
@@ -104,17 +109,15 @@ namespace CrashRepair
         }
 
         /// <summary>
-        /// Runs every scan; with <paramref name="fix"/> the safe ones also repair.
-        /// <paramref name="verdicts"/> is the missing-prefab cache shared with the
-        /// PrefabRef scan (filled here for prefabs it did not see). The caller must
-        /// have completed all jobs: buffers are written directly.
-        /// </summary>
-        /// <summary>
         /// Runs every scan. <paramref name="fixBasic"/> repairs the kinds that belong
         /// to every repair: a transit line's missing vehicle model and a road's missing
-        /// street trees keep spawning broken entities (a crash risk), and the map's
-        /// requirement list is metadata only. <paramref name="fixAdvanced"/> repairs the
-        /// rest (brands, level-ups, policies, budgets, chirps).
+        /// street trees keep spawning broken entities (a crash risk), a missing
+        /// weather effect throws in ClimateSystem on every load; the map's
+        /// requirement list and the per-station-type transport statistics are metadata
+        /// only. <paramref name="fixAdvanced"/> repairs the rest (brands, level-ups,
+        /// policies, budgets, chirps). <paramref name="verdicts"/> is the missing-prefab
+        /// cache shared with the PrefabRef scan (filled here for prefabs it did not see).
+        /// The caller must have completed all jobs: buffers are written directly.
         /// </summary>
         public void Run(bool fixBasic, bool fixAdvanced, Dictionary<Entity, bool> verdicts)
         {
@@ -123,6 +126,8 @@ namespace CrashRepair
             m_Verdicts = verdicts;
 
             Guarded("map requirement", () => RequiredContent(fixBasic));
+            Guarded("transport usage statistic", () => TransportUsage(fixBasic));
+            Guarded("weather effect", () => WeatherEffects(fixBasic));
             Guarded("transit line vehicle", () => VehicleModels(fixBasic));
             Guarded("street trees", () => SubReplacements(fixBasic));
             Guarded("company brand", () => CompanyBrands(fixAdvanced));
@@ -330,7 +335,7 @@ namespace CrashRepair
                     Entity prefab = prefabOf(buffer[i]);
                     if (!IsMissing(prefab))
                         continue;
-                    Add(label.kind, holder, prefab, fix ? label.fixWord : "found");
+                    Add(label.kind, holder, prefab, fix ? label.fixWord : kFound);
                     if (!fix)
                         continue;
                     buffer.RemoveAt(i);
@@ -351,7 +356,7 @@ namespace CrashRepair
             {
                 if (!IsMissing(list[i]))
                     continue;
-                Add("map requirement", Entity.Null, list[i], fix ? "removed" : "found");
+                Add("map requirement", Entity.Null, list[i], fix ? "removed" : kFound);
                 if (fix)
                     list.RemoveAt(i);
             }
@@ -384,7 +389,7 @@ namespace CrashRepair
         {
             if (!IsMissing(field))
                 return false;
-            Add("transit line vehicle", holder, field, fix ? "cleared" : "found");
+            Add("transit line vehicle", holder, field, fix ? "cleared" : kFound);
             field = Entity.Null;
             return true;
         }
@@ -402,7 +407,7 @@ namespace CrashRepair
                     continue;
                 if (!fix)
                 {
-                    Add("company brand", company, data.m_Brand, "found");
+                    Add("company brand", company, data.m_Brand, kFound);
                     continue;
                 }
                 Entity oldBrand = data.m_Brand;
@@ -446,7 +451,7 @@ namespace CrashRepair
                 UnderConstruction construction = m_EntityManager.GetComponentData<UnderConstruction>(building);
                 if (construction.m_NewPrefab == Entity.Null || !IsMissing(construction.m_NewPrefab))
                     continue;
-                Add("building level-up", building, construction.m_NewPrefab, fix ? "cancelled" : "found");
+                Add("building level-up", building, construction.m_NewPrefab, fix ? "cancelled" : kFound);
                 if (!fix)
                     continue;
                 m_EntityManager.RemoveComponent<UnderConstruction>(building);
@@ -483,7 +488,7 @@ namespace CrashRepair
                 Entity broken = BrokenChirpReference(chirp);
                 if (broken == Entity.Null)
                     continue;
-                Add("chirp", chirp, broken, fix ? "deleted" : "found");
+                Add("chirp", chirp, broken, fix ? "deleted" : kFound);
                 if (fix)
                     toDelete.Add(chirp);
             }
@@ -516,6 +521,79 @@ namespace CrashRepair
                 m_SubReplacementQuery, ("street trees", "reset"), r => r.m_Prefab, fix);
             edges.RemoveAll(edge => m_EntityManager.HasComponent<Updated>(edge));
             Tag<Updated>(edges);
+        }
+
+        // TransportUsageTrackSystem sums cargo and passengers per building prefab
+        // (train, ship and air stations) in a serialized map that nothing ever prunes,
+        // and PatchReferences marks every key as a live reference on each save. That
+        // alone keeps a removed station pack in the save's requirements. Requirement
+        // data is rebuilt from live prefabs each session and an absent key reads as
+        // zero progress, so no live unlock is affected by dropping the entry.
+        private void TransportUsage(bool fix)
+        {
+            NativeHashMap<Entity, TransportUsageData> usage =
+                m_TransportUsage.GetBuildingPrefabTransportUsageData(out _);
+            using var keys = usage.GetKeyArray(Allocator.Temp);
+            foreach (Entity key in keys)
+            {
+                if (!IsMissing(key))
+                    continue;
+                Add("transport usage statistic", Entity.Null, key, fix ? "removed" : kFound);
+                if (fix)
+                    usage.Remove(key);
+            }
+        }
+
+        // The game reverts a missing climate, terrain or water settings prefab to the
+        // default at load, but its weather check (AreEffectsInvalid) only catches
+        // Entity.Null: a weather effect whose prefab is gone stays in ClimateSystem's
+        // current/next lists, throws in ApplyWeatherEffects at load and, until the
+        // simulation happens to replace the weather, is marked into every save. The lists are private; the boxed
+        // NativeList copies share the native buffer, so clearing them in place works.
+        private void WeatherEffects(bool fix)
+        {
+            if (kCurrentEffectsField == null || kNextEffectsField == null)
+                throw new System.MissingFieldException("ClimateSystem weather effect lists not found");
+            var current = (NativeList<Entity>)kCurrentEffectsField.GetValue(m_Climate);
+            var next = (NativeList<Entity>)kNextEffectsField.GetValue(m_Climate);
+            // Bitwise on purpose: both lists must be scanned and reported.
+            bool broken = ReportMissingEffects(current, fix) | ReportMissingEffects(next, fix);
+            if (!fix || !broken)
+                return;
+            // Mirror the vanilla recovery for a Null entry: drop both lists and
+            // re-roll the weather (the currentClimate setter runs UpdateWeather
+            // when both lists are empty).
+            current.Clear();
+            next.Clear();
+            Entity climate = m_Climate.currentClimate;
+            if (climate == Entity.Null || IsMissing(climate))
+                return;
+            m_Climate.currentClimate = climate;
+            // The vanilla load-time recovery also syncs the sun geometry after the
+            // weather; the broken save threw before reaching those lines, so repeat
+            // them here for the current session.
+            var climatePrefab = m_PrefabSystem.GetPrefab<Game.Prefabs.Climate.ClimatePrefab>(climate);
+            m_Planetary.latitude = climatePrefab.m_Latitude;
+            m_Planetary.longitude = climatePrefab.m_Longitude;
+            m_Planetary.sunLimit = climatePrefab.sunLimitRadians;
+        }
+
+        private static readonly FieldInfo kCurrentEffectsField =
+            typeof(ClimateSystem).GetField("m_CurrentWeatherEffects", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo kNextEffectsField =
+            typeof(ClimateSystem).GetField("m_NextWeatherEffects", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private bool ReportMissingEffects(NativeList<Entity> effects, bool fix)
+        {
+            bool broken = false;
+            for (int i = 0; i < effects.Length; i++)
+            {
+                if (!IsMissing(effects[i]))
+                    continue;
+                Add("weather effect", Entity.Null, effects[i], fix ? "reset" : kFound);
+                broken = true;
+            }
+            return broken;
         }
 
         private void SystemReferences()

@@ -31,7 +31,10 @@ it). That is housekeeping (it has no visible effect).
 Deleting the placed objects is usually enough. The normal repair also clears the leftovers
 that would keep spawning broken objects: a vehicle model chosen for a transit line (the
 line uses random vehicles of its type again, as when none is chosen), trees painted on a road (the road gets its default
-street trees back), and the map's list of required content.
+street trees back), the map's list of required content, the cargo/passenger statistics
+the game keeps per station type (the entry for a missing station type is dropped; it could
+not unlock anything anymore), and a current or upcoming weather effect from a removed
+climate/weather mod (cleared, and the weather is re-rolled from the map's climate).
 
 When the warning still stays, something else points at the missing content: a company
 brand, a pending building upgrade, a policy, a service budget or a chirp. Turn on
@@ -78,9 +81,14 @@ So the warning stays as long as *anything* references the placeholder. Besides `
 on placed objects, the game's `PrimaryPrefabReferencesSystem` follows
 `CityConfigurationSystem.requiredContent` (the map's requirements list), `VehicleModel`
 buffers on routes, `CompanyData.m_Brand`, `UnderConstruction.m_NewPrefab`, `Policy`,
-`ServiceBudgetData`, chirps and `SubReplacement` (street trees). The advanced cleanup
-walks exactly that list and repairs each reference the way the corresponding vanilla
-player action does. Placeholders that neither scan reaches are reported as "held by data
+`ServiceBudgetData`, chirps, `SubReplacement` (street trees) and, through
+`PatchSystemReferences`, the per-building-prefab cargo/passenger map of
+`TransportUsageTrackSystem` (never pruned, so a demolished station type stays referenced
+forever) and `ClimateSystem`'s current/next weather effect lists (the game only recovers
+from an empty entry, not a missing one). The normal repair fixes vehicle models, street
+trees, the requirement list, the transport statistics and the weather lists; brands,
+pending upgrades, policies, service budgets and chirps need Advanced cleanup. Each is
+repaired the way the corresponding vanilla player action does. Placeholders that neither scan reaches are reported as "held by data
 this mod does not handle".
 
 The `usedMods` list (`SaveInfo.modsEnabled`) is separate: the UI only uses it as a flag
