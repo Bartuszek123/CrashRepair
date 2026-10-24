@@ -11,7 +11,7 @@
 
 It probably looks like this: you unsubscribe from a few mods or asset packs, your city still **seems to** work fine, nothing happens for an hour, maybe more... and then the game crashes to desktop (not very good). No error, no nothing, and YOU feel like you just wasted HUNDREDS of hours on a city just for it to get corrupted :( .
 
-The reason? every object that removed content ever placed in your city (cars, props, surfaces, road markings) is still sitting in the save, pointing at something that no longer exists (because you uninstalled the mod). Sooner or later the simulation **touches** one of those broken leftovers and the game goes down (very bad).
+The reason? every object that removed content ever placed in your city (cars, props, surfaces, road markings, buildings, roads) is still sitting in the save, pointing at something that no longer exists (because you uninstalled the mod). Sooner or later the simulation **touches** one of those broken leftovers and the game goes down (very bad).
 
 It's exactly what happened to my city, and it's why I made this mod. If your save loads but keeps crashing after you changed your playset, there is a good chance it can be repaired with this mod (yippe!! your save is not gone forever :)).
 
@@ -34,6 +34,7 @@ In the options there is also a **"Repair automatically on load"** toggle. (It's 
 - **Removal of objects is permanent in the repaired save.** If you re-subscribe to the removed mod later, the deleted objects will NOT come back (the repaired save no longer contains them). If you plan on adding a mod back, keep the original save!
 - This mod will **not** fix saves that are already corrupted and crash on load. It only works for saves that load normally and crash later.
 - The repair also tidies the save's internal list of mods that were ever used in it (the game only ever adds to that list). Don't be scared by the number, an old city easily has 100+ stale entries because most of them are just old versions of mods you still use. This is housekeeping, it doesn't change anything visible.
+- The normal repair also restores missing power connections where a power line attaches to the middle of another line or road. This has nothing to do with missing mods, so it also applies to healthy saves.
 - Your savegame file on disk is **never** touched. The repair happens in the loaded city and only becomes permanent when you save.
 - A detailed list of everything found (which missing asset, how many objects) is in `ModsData/CrashRepair/` and `Logs/CrashRepair.log`.
 
@@ -58,27 +59,16 @@ The game keeps an empty placeholder for every missing asset a save references (m
 	<!--Link to the forum post where the mod can be discussed-->
 	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/crash-repair-mod.1939342/" />
 	<!--Version of the mod-->
-	<ModVersion Value="1.2.1" />
+	<ModVersion Value="1.3.0" />
 	<!--Recommended version of the base game to use the mod-->
 	<GameVersion Value="1.6.*" />
 	<!--Dependency for the mod, can be set multiple times-->
 	<Dependency Id="" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
 	<ChangeLog>
-v1.2.1
-- The repair also drops the cargo/passenger statistics the game keeps for a missing station type (train, ship and air stations). The game marks that entry as a live reference on every save, so it alone kept the load menu asking for a removed rail pack even after every object was gone.
-- Audited every other place the game marks prefabs as referenced on save; the one remaining gap is covered too: a current or upcoming weather effect from a removed climate/weather mod is cleared and the weather is re-rolled from the map's climate.
-
-v1.2.0
-- The repair now also clears the leftovers that keep spawning broken objects and keep the load menu asking for a removed pack: vehicle models chosen for transit lines, trees painted on roads, and the map's list of required content.
-- New "Advanced cleanup" option (off by default; applies to "Repair now" and, when on, to the automatic repair) for the remaining data that can point at missing content: company brands, pending building upgrades, policies, service budgets and chirps. Each is handled the way the game itself would.
-- The scan now reports all of those, tells you when a missing asset is held by data the mod doesn't handle, when a "missing" pack is merely disabled in your playset, and when a missing asset was dropped from a pack you still have enabled.
-- The scan result in the options is shown one finding per line, and the log lists every repaired road, junction, building and vehicle.
-- Junctions switched to another road type get that type's node tags, and buildings that fronted a deleted road are registered with it so the game finds them a new road.
-- Deleting a transit line with a missing prefab now also deletes its waypoints and segments, like the game's own bulldoze does.
-- Roads of a missing road type are now removed the way the bulldozer does it: junctions that other roads still use are kept and switched to a remaining road type instead of being destroyed (that crashed the game).
-- The repair now runs through the same frame path as bulldozing, so the game's own cleanup of lots, driveways and owned vehicles applies. The automatic repair scans at load and runs a moment later, once the city is fully set up.
-- Wording fix: the mod-list tidy-up from v1.1.0 is housekeeping, it doesn't affect the load menu warning.
+v1.3.0
+- New: the repair restores missing power connections where a power line attaches to the middle of another line or road (the game logs these as "ElectricityFlowEdge for connected node ... not found!").
+- Stability fixes.
 	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme"-->
 	<ExternalLink Type="kofi" Url="https://ko-fi.com/bartuszek" />

@@ -26,8 +26,8 @@ namespace CrashRepair
     /// References to missing prefabs that live outside PrefabRef. The game follows
     /// these when it saves (PrimaryPrefabReferencesSystem), so any of them keeps the
     /// removed asset pack listed as required content and the load menu keeps asking
-    /// to subscribe to it. Scans always; fixes only when asked (manual repair with the
-    /// advanced cleanup setting on). Each kind is handled the way the game itself
+    /// to subscribe to it. Scans always; the basic kinds are fixed by every repair,
+    /// the advanced kinds only with Advanced cleanup on. Each kind is handled the way the game itself
     /// handles the equivalent player action. This class owns the catalogue of
     /// reference kinds, including the content-prerequisite chain used to tell which
     /// placeholders are held by data nobody here knows about.
