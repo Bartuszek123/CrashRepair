@@ -1,5 +1,16 @@
 # ChangeLog
 
+## v1.3.0
+- The repair restores missing power grid connections where a power line attaches to the
+  middle of another line or road. The game only creates that connection when the pieces
+  are built together, not when something is attached later, and at load it only logs
+  "ElectricityFlowEdge for connected node ... not found!". The scan reports how many.
+  It is part of the normal repair, needs no missing mods, and also runs with the
+  automatic repair.
+- Hardening from a code audit: a failing power-grid check no longer aborts the repair,
+  stale entity references in route/vehicle buffers are skipped, a repair follow-up no
+  longer carries over to the next city, and an overlong status keeps its "Details" line.
+
 ## v1.2.1
 - The repair also drops the cargo/passenger statistics the game keeps for a missing station
   type (train, ship and air stations). The game marks that entry as a live reference on every

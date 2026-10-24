@@ -8,7 +8,7 @@ Get it on [Paradox Mods](https://mods.paradoxplaza.com/mods/156593/Windows).
 
 It probably looks like this: you unsubscribe from a few mods or asset packs, your city still seems to work fine, nothing happens for an hour, maybe more... and then the game crashes to desktop (not very good). No error, no nothing, and YOU feel like you just wasted HUNDREDS of hours on a city just for it to get corrupted :( .
 
-The reason? every object that removed content ever placed in your city (cars, props, surfaces, road markings) is still sitting in the save, pointing at something that no longer exists (because you uninstalled the mod). Sooner or later the simulation touches one of those broken leftovers and the game goes down (very bad).
+The reason? every object that removed content ever placed in your city (cars, props, surfaces, road markings, buildings, roads) is still sitting in the save, pointing at something that no longer exists (because you uninstalled the mod). Sooner or later the simulation touches one of those broken leftovers and the game goes down (very bad).
 
 It's exactly what happened to my city, and it's why I made this mod. If your save loads but keeps crashing after you changed your playset, there is a good chance it can be repaired with this mod (yippe!! your save is not gone forever :)).
 
@@ -22,6 +22,12 @@ That's it. My city that kept crashing within an hour ran for hours afterwards wi
 
 There is also a **"Repair automatically on load"** toggle (off by default). With it on,
 you can safely remove mods and assets without worrying about your save getting corrupted.
+
+The normal repair also restores missing power grid connections where a power line
+attaches to the middle of another line or road (the game logs them at load as
+`ElectricityFlowEdge for connected node ... not found!`, and power does not pass there).
+This is unrelated to removed mods: it applies to any save, and with the automatic repair
+on it runs on every load.
 
 The repair also tidies the save's internal list of used mods (the game only ever adds to
 it). That is housekeeping (it has no visible effect).
@@ -59,8 +65,8 @@ A detailed list of everything found is written to `ModsData/CrashRepair/`
 
 The game keeps an empty placeholder for every missing asset a save references
 (`ResolvePrefabsSystem` creates it: `PrefabData` disabled, negative index, registered as
-an obsolete ID). Crash Repair treats a prefab reference as broken only when all of the
-following hold:
+an obsolete ID). Crash Repair treats a prefab reference as broken only in one of these
+cases:
 
 - the target entity is gone or has no `PrefabData`, or
 - it is such an obsolete placeholder **and** there is no managed `PrefabBase` behind it
