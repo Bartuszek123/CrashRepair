@@ -16,6 +16,8 @@ namespace CrashRepair
         public const string kSection = "Main";
         public const string kStatusGroup = "Status";
         public const string kRepairGroup = "Repair";
+        /// <summary>Number of StatusLine slots below; keep in sync when adding one.</summary>
+        public const int kStatusLines = 12;
 
         public Setting(IMod mod) : base(mod)
         {
@@ -31,6 +33,10 @@ namespace CrashRepair
             string[] lines = Mod.lastScanLines;
             if (lines.Length == 0)
                 return LocalizedString.Value(index == 0 ? "No scan yet — load a savegame first." : string.Empty);
+            // More lines than slots: the last slot keeps the closing "Details"
+            // pointer; the log has every line.
+            if (lines.Length > kStatusLines && index == kStatusLines - 1)
+                index = lines.Length - 1;
             return LocalizedString.Value(index < lines.Length ? lines[index] : string.Empty);
         }
 

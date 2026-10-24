@@ -27,9 +27,11 @@ namespace CrashRepair
     /// so the game's own cleanup handles them exactly like a bulldozed object:
     /// SubElementDeleteSystem cascades sub-nets/lots/routes/vehicles, the
     /// *ReferencesSystem family removes owner-side references, CleanUpSystem
-    /// destroys the entities at the end of the frame. Two gaps of that pipeline are
-    /// filled here: route children (<see cref="CascadeRouteChildren"/>) and the road
-    /// network (<see cref="DeleteNet"/>). Also tidies the save's "mods used" list
+    /// destroys the entities at the end of the frame. The gaps of that pipeline are
+    /// filled here: route children (<see cref="CascadeRouteChildren"/>), vehicle
+    /// layouts (<see cref="CascadeVehicleLayout"/>), lane owners (<see cref="QueueDelete"/>)
+    /// and the road network (<see cref="DeleteNet"/>). Also restores power grid links of nodes
+    /// attached mid-edge (<see cref="RepairPowerLinks"/>), tidies the save's "mods used" list
     /// (CityConfigurationSystem.usedMods) and, through <see cref="SecondaryReferences"/>,
     /// reports or repairs the references to missing prefabs that live outside PrefabRef.
     /// </summary>
@@ -45,9 +47,9 @@ namespace CrashRepair
         {
             /// <summary>Report only (the load-time scan).</summary>
             Scan,
-            /// <summary>Delete broken objects and repair the road network.</summary>
+            /// <summary>Delete broken objects, repair the road network and power links, fix the basic secondary references.</summary>
             Repair,
-            /// <summary>Repair plus the secondary references.</summary>
+            /// <summary>Repair plus the advanced secondary references.</summary>
             RepairAdvanced
         }
 
@@ -96,6 +98,7 @@ namespace CrashRepair
                 ComponentType.ReadOnly<Building>(),
                 ComponentType.Exclude<Temp>(),
                 ComponentType.Exclude<Deleted>());
+            CreatePowerGridQuery();
         }
 
         /// <summary>
@@ -215,6 +218,20 @@ namespace CrashRepair
                 string netStatus = deleteBroken
                     ? DeleteNet(brokenEdges, brokenNodes, deleteSet, toDelete, updated)
                     : ReportNet(brokenEdges.Count + brokenNodes.Count, missing);
+                // At scan time nothing is queued for deletion yet; the broken net is
+                // what a repair would remove, so it is skipped the same way.
+                var netGone = deleteBroken || brokenEdges.Count + brokenNodes.Count == 0
+                    ? deleteSet : new HashSet<Entity>(brokenEdges.Concat(brokenNodes));
+                string powerStatus;
+                try
+                {
+                    powerStatus = RepairPowerLinks(deleteBroken, netGone);
+                }
+                catch (System.Exception ex)
+                {
+                    Mod.log.Error($"Power grid pass failed: {ex}");
+                    powerStatus = "Power grid: check failed, see Logs/CrashRepair.log.";
+                }
                 m_Secondary.Run(deleteBroken, fixSecondary, verdicts);
 
                 var status = new List<string>
@@ -223,6 +240,7 @@ namespace CrashRepair
                     occupiedBuildings == 0 ? string.Empty
                         : $"{occupiedBuildings} of them are buildings with residents or companies inside ({(deleteBroken ? "demolished, occupants move out" : "they would be demolished")}).",
                     netStatus,
+                    powerStatus,
                     CleanModList(deleteBroken)
                 };
                 status.AddRange(ReportSecondary(fixSecondary));
@@ -277,7 +295,7 @@ namespace CrashRepair
             // but lanes are only regenerated for Updated owners.
             if (EntityManager.HasComponent<Lane>(entity)
                 && EntityManager.TryGetComponent(entity, out Owner owner) && owner.m_Owner != Entity.Null
-                && updated.Add(owner.m_Owner))
+                && EntityManager.Exists(owner.m_Owner) && updated.Add(owner.m_Owner))
                 m_LaneOwners++;
         }
 
@@ -306,8 +324,7 @@ namespace CrashRepair
         /// <summary>
         /// Known gap in vanilla's reactive cleanup: SubElementDeleteSystem cascades
         /// SubArea/SubNet/SubRoute/OwnedVehicle, but a route's waypoints and segments
-        /// are only deleted explicitly by ApplyRoutesSystem. Add one such method per
-        /// gap found.
+        /// are only deleted explicitly by ApplyRoutesSystem.
         /// </summary>
         private void CascadeRouteChildren(Entity route, HashSet<Entity> seen, NativeList<Entity> toDelete)
         {
@@ -337,7 +354,8 @@ namespace CrashRepair
 
         private bool QueueChild(Entity child, HashSet<Entity> seen, NativeList<Entity> toDelete)
         {
-            if (child == Entity.Null || EntityManager.HasComponent<Deleted>(child) || !seen.Add(child))
+            if (child == Entity.Null || !EntityManager.Exists(child) || EntityManager.HasComponent<Deleted>(child)
+                || !seen.Add(child))
                 return false;
             toDelete.Add(child);
             return true;

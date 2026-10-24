@@ -50,6 +50,8 @@ namespace CrashRepair
                 return;
             if (!GameManager.instance.gameMode.IsGame())
             {
+                // Left the city: a follow-up owed to it must not run on the next one.
+                m_FinishPending = false;
                 Enabled = false;
                 return;
             }
