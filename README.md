@@ -1,116 +1,148 @@
 # Crash Repair
 
-A Cities: Skylines II mod that repairs saves crashing after mods or asset packs were removed.
+A Cities: Skylines II mod that repairs broken saves. It started as a fix for cities that crash
+after mods or asset packs were removed, and by now it is a collection of save fixes.
 
 Get it on [Paradox Mods](https://mods.paradoxplaza.com/mods/156593/Windows).
 
-## The problem
+## What it fixes
 
-It probably looks like this: you unsubscribe from a few mods or asset packs, your city still seems to work fine, nothing happens for an hour, maybe more... and then the game crashes to desktop (not very good). No error, no nothing, and YOU feel like you just wasted HUNDREDS of hours on a city just for it to get corrupted :( .
+Things that can crash the game:
 
-The reason? every object that removed content ever placed in your city (cars, props, surfaces, road markings, buildings, roads) is still sitting in the save, pointing at something that no longer exists (because you uninstalled the mod). Sooner or later the simulation touches one of those broken leftovers and the game goes down (very bad).
+- **Objects, buildings, vehicles and roads of removed mods and assets.** They stay in the save
+  and point at something that no longer exists. Sooner or later the simulation touches one and
+  the game goes down, often an hour after loading.
+- **Objects that point at the wrong kind of asset.** A fence pointing at a menu category, a
+  prop pointing at a road type. Nothing is missing, so the game loads fine, and then crashes
+  when you build or bulldoze next to one.
+- **Buildings whose asset has no working zone.** An asset bug, or a zone mod that is disabled.
+- **Street trees painted with a missing tree.** The road keeps respawning the missing trees.
 
-It's exactly what happened to my city, and it's why I made this mod. If your save loads but keeps crashing after you changed your playset, there is a good chance it can be repaired with this mod (yippe!! your save is not gone forever :)).
+Things that keep the "missing content" warning in the load menu after the objects are gone:
+a transit line set to a missing vehicle, the map's requirement list, station statistics, a
+leftover weather effect, company brands, pending level-ups, policies, service budgets, chirps.
 
-## How to fix your save
+And two more: missing power connections (not related to removed mods at all), and old
+entries in the list of mods the save remembers (harmless tidying).
 
-1. Load the affected city. The mod scans it automatically and shows what it found in the mod's options (nothing is deleted yet, just showing what it found for now).
-2. Press "Repair now" button (also in the mod's options) and confirm.
-3. Save the city **under a new name** and keep the original file as a backup.
+## How to use it
 
-That's it. My city that kept crashing within an hour ran for hours afterwards without a single problem (yippe its fixed now).
+1. Load the city. The mod scans it by itself and shows the result in its options. Nothing is
+   changed yet.
+2. Press **Repair now** and confirm.
+3. Save the city **under a new name** and keep the original as a backup.
 
-There is also a **"Repair automatically on load"** toggle (off by default). With it on,
-you can safely remove mods and assets without worrying about your save getting corrupted.
+The **Repair** tab shows one status line at the top (how bad it is and what to do), the
+button, and the details below. Every line starts with a label:
 
-The normal repair also restores missing power grid connections where a power line
-attaches to the middle of another line or road (the game logs them at load as
-`ElectricityFlowEdge for connected node ... not found!`, and power does not pass there).
-This is unrelated to removed mods: it applies to any save, and with the automatic repair
-on it runs on every load.
+| Label | Meaning |
+|---|---|
+| `[SEVERE]` | Something that can crash the game is still in the city |
+| `[WARNING]` | Leftovers that do not crash the game |
+| `[FIXED]` | Repaired |
+| `[OK]` | Nothing found |
+| `[INFO]` | For your information |
+| `[ERROR]` | A check failed, see the log |
 
-The repair also tidies the save's internal list of used mods (the game only ever adds to
-it). That is housekeeping (it has no visible effect).
+The **Repair options** tab has one toggle per repair. All are on by default and
+**Enable all (recommended)** turns them back on. A repair that is turned off is still scanned
+and reported, just not changed.
 
-## If the load menu still asks you to subscribe to a removed asset pack
+**Repair automatically on load (Crash Prevention)** runs the same repairs right after every
+city loads. It is off by default.
 
-Deleting the placed objects is usually enough. The normal repair also clears the leftovers
-that would keep spawning broken objects: a vehicle model chosen for a transit line (the
-line uses random vehicles of its type again, as when none is chosen), trees painted on a road (the road gets its default
-street trees back), the map's list of required content, the cargo/passenger statistics
-the game keeps per station type (the entry for a missing station type is dropped; it could
-not unlock anything anymore), and a current or upcoming weather effect from a removed
-climate/weather mod (cleared, and the weather is re-rolled from the map's climate).
+## Before you repair
 
-When the warning still stays, something else points at the missing content: a company
-brand, a pending building upgrade, a policy, a service budget or a chirp. Turn on
-**"Advanced cleanup"** in the options and press "Repair now" again (each is handled the
-way the game itself would). It is off by default (when on, the automatic repair includes it too); leave it
-off unless you need it.
+- What the repair removes does not come back if you subscribe to the mod again later. Keep the
+  original save.
+- A pack that is only disabled in your playset looks exactly like a removed one, so its content
+  is removed too. Enable it first if you want to keep it. The scan tells you when it sees this.
+- The savegame file on disk is never touched. The repair happens in the loaded city and only
+  sticks when you save.
+- The mod does not fix saves that crash while loading, and it can't fix every crash.
 
-A pack that is merely disabled in your playset leaves exactly the same traces as a removed
-one; the scan result says so when it detects that. Enable the pack instead if you want to
-keep its content. When a missing asset belongs to a pack that is still enabled, the pack
-author removed or renamed it: the objects are repaired the same way, but the pack stays in
-the save's requirements (it is installed, so the load menu does not complain).
+## Details of the repairs
 
-The scan result tells you when a missing asset is held by data the mod does not handle
-(for example another mod's own components); in that case the warning cannot be removed
-by this mod.
+**Remove broken objects and roads.** Covers missing assets and wrong-kind assets, for
+buildings, vehicles, props, surfaces, lanes, fences, markings and roads. Residents and
+companies of removed buildings move out. A junction that other roads still use is kept and
+takes the road type of one of them. If none of them fits, the junction stays broken and is
+reported as `[SEVERE]`. Objects and roads are one option on purpose: a road rebuilt after a
+removal reads everything around it, so removing only half could crash the game. With the
+option off nothing broken is removed, and the other repairs only clean their data without
+rebuilding any road.
 
-A detailed list of everything found is written to `ModsData/CrashRepair/`
-(`missing_prefabs_report.csv`, `secondary_references_report.csv`) and `Logs/CrashRepair.log`.
+**Remove buildings without a zone.** Some growable assets are published with no zone set
+(the game logs `Trying to add null prefab in <asset>/SpawnableBuilding`). The building upkeep
+and about ten other simulation jobs read zone data from such a building without checking.
+Zoning never spawns these, so placed copies come from plop tools or an older version of the
+asset. The repair bulldozes them and writes one report per mod to
+`ModsData/CrashRepair/AssetBugs/` with the asset names, so you can tell the author. Signature
+buildings are only reported, never bulldozed. While something broken stays in the city,
+buildings with their own roads or paths are kept.
+
+**Restore power connections.** Where a power line is attached to the middle of another line
+or road, the game sometimes loses the link (it logs `ElectricityFlowEdge for connected node
+... not found!`) and no power passes there. The repair puts the link back.
+
+**Reset street trees.** Roads painted with a missing tree get their default trees back. Roads
+that the repair rebuilds anyway get this even with the option off, otherwise they would respawn
+the missing trees at once.
+
+**The load menu leftovers.** Transit lines go back to random vehicles. Missing packs are
+removed from the map's requirement list. Statistics of missing station types are dropped. A
+missing weather effect is cleared and the weather is re-rolled. Companies get a new random
+brand, or none if they have no other. Pending level-ups into a missing building are
+cancelled and the building stays as it is. Policies, service budgets and chirps of missing
+content are removed.
+
+When a missing asset belongs to a pack you still have enabled, the pack's author removed or
+renamed it. The objects are repaired the same way, and the pack rightly stays in the save's
+requirements. When a missing asset is still used by something this mod cannot repair (for
+example another mod's own data), the scan says so, and the warning stays.
+
+**Clean up the mod list.** The game only ever adds to the list of mods a save has used.
+Removing old entries changes nothing you can see.
+
+## Files
+
+- `Logs/CrashRepair.log`: everything the scan found and the repair did.
+- `ModsData/CrashRepair/missing_prefabs_report.csv` and `secondary_references_report.csv`:
+  the same as tables.
+- `ModsData/CrashRepair/AssetBugs/`: reports about assets without a zone, for their authors.
+
+## Something still crashes?
+
+Tell me: the [forum thread](https://forum.paradoxplaza.com/forum/threads/crash-repair-mod.1939342/),
+an issue here, or a message on the Cities: Skylines Modding Discord. Attach
+`Logs/CrashRepair.log` and the game's `Player.log`. Most of these fixes started as somebody's
+report.
 
 ## How it works
 
-The game keeps an empty placeholder for every missing asset a save references
-(`ResolvePrefabsSystem` creates it: `PrefabData` disabled, negative index, registered as
-an obsolete ID). Crash Repair treats a prefab reference as broken only in one of these
-cases:
+The game keeps an empty placeholder for every asset a save references and cannot find
+(`ResolvePrefabsSystem`: `PrefabData` disabled, negative index). An object counts as broken
+when its asset reference leads to such a placeholder or to nothing, or to an installed asset
+that lacks the data its kind of object needs (a lane needs `NetLaneData`, a road
+`NetData`, and so on). Runtime entities the game repairs by itself (`NetCompositionData`,
+`EffectInstance`, `LivePath`) are left out, like in the game's own
+`PrimaryPrefabReferencesSystem`.
 
-- the target entity is gone or has no `PrefabData`, or
-- it is such an obsolete placeholder **and** there is no managed `PrefabBase` behind it
-  in the `PrefabSystem` registry.
+Broken objects are removed the way the bulldozer does it (the `Deleted` tag, in the tool
+phase of the frame), so the game's own systems clean up everything that pointed at them.
 
-Broken instances are deleted through the game's regular bulldoze pipeline (the `Deleted`
-tag), so all owner-side references (road sub-lane buffers, household vehicle lists,
-building sub-areas, notification icons) are cleaned up by the same vanilla systems that
-handle bulldozing. Runtime entities whose references the game repairs through other
-channels (`NetCompositionData`, `EffectInstance`, `LivePath`) are excluded from the
-scan, mirroring the game's own `PrimaryPrefabReferencesSystem`.
+The load menu warning comes from `contentPrerequisites` in the save's metadata. The game
+recomputes it on every save: a pack is listed while anything in the save still references
+one of its assets, also through a placeholder. That is why removing the objects is sometimes
+not enough, and why each of the leftovers above has its own repair.
 
-The "missing content / subscribe" warning in the load menu is driven by
-`contentPrerequisites` in the save's metadata. The game computes it on every save: a
-`ContentPrefab` ("Mod:<id>") is listed when any prefab referenced by the save carries
-`ModPrerequisiteData` pointing at it, and a missing prefab's placeholder keeps that link.
-So the warning stays as long as *anything* references the placeholder. Besides `PrefabRef`
-on placed objects, the game's `PrimaryPrefabReferencesSystem` follows
-`CityConfigurationSystem.requiredContent` (the map's requirements list), `VehicleModel`
-buffers on routes, `CompanyData.m_Brand`, `UnderConstruction.m_NewPrefab`, `Policy`,
-`ServiceBudgetData`, chirps, `SubReplacement` (street trees) and, through
-`PatchSystemReferences`, the per-building-prefab cargo/passenger map of
-`TransportUsageTrackSystem` (never pruned, so a demolished station type stays referenced
-forever) and `ClimateSystem`'s current/next weather effect lists (the game only recovers
-from an empty entry, not a missing one). The normal repair fixes vehicle models, street
-trees, the requirement list, the transport statistics and the weather lists; brands,
-pending upgrades, policies, service budgets and chirps need Advanced cleanup. Each is
-repaired the way the corresponding vanilla player action does. Placeholders that neither scan reaches are reported as "held by data
-this mod does not handle".
+## Removing the mod
 
-The `usedMods` list (`SaveInfo.modsEnabled`) is separate: the UI only uses it as a flag
-for the achievements notice. Tidying it is housekeeping.
-
-## Removal
-
-The mod itself is safe to remove at any time because it doesn't add any data to your save
-files. Repairs you already saved stay, of course.
-
-## Tips
-
-- Check out my other mod, [Realistic Vehicle Colors](https://mods.paradoxplaza.com/mods/143394/Windows) :)
+Safe at any time. The mod adds no data to your saves. Repairs you already saved stay.
 
 ## Building
 
-Standard CSII mod toolchain (`dotnet build`, auto-deploys to the local mods folder).
-Requires the Cities: Skylines II modding toolchain environment variables set up by the
-official mod template.
+Standard CSII mod toolchain: `dotnet build` builds and deploys to the local mods folder. It
+needs the environment variables set up by the official mod template.
+
+Check out my other mod, [Realistic Vehicle Colors](https://mods.paradoxplaza.com/mods/143394/Windows) :)

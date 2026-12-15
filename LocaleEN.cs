@@ -12,26 +12,69 @@ namespace CrashRepair
             m_Setting = setting;
         }
 
+        // What an option means for the player, worded once and reused.
+        private const string kCanCrash = "If left, these can crash the game.";
+        private const string kKeepsWarning = "If left, these will keep the \"missing content\" warning in the load menu.";
+        private const string kHarmless = "This is harmless tidying.";
+
         public IEnumerable<KeyValuePair<string, string>> ReadEntries(
             IList<IDictionaryEntryError> errors, Dictionary<string, int> indexCounts)
         {
-            return new Dictionary<string, string>
+            var entries = new Dictionary<string, string>
             {
                 { m_Setting.GetSettingsLocaleID(), "Crash Repair" },
-                { m_Setting.GetOptionTabLocaleID(Setting.kSection), "Main" },
-                { m_Setting.GetOptionGroupLocaleID(Setting.kStatusGroup), "Last scan result" },
+                { m_Setting.GetOptionTabLocaleID(Setting.kSection), "Repair" },
+                { m_Setting.GetOptionTabLocaleID(Setting.kOptionsTab), "Repair options" },
+                { m_Setting.GetOptionGroupLocaleID(Setting.kSummaryGroup), "Status" },
+                { m_Setting.GetOptionGroupLocaleID(Setting.kStatusGroup), "Details" },
                 { m_Setting.GetOptionGroupLocaleID(Setting.kRepairGroup), "Savegame repair" },
+                { m_Setting.GetOptionGroupLocaleID(Setting.kOptionsGroup), "Repair options" },
 
                 { m_Setting.GetOptionLabelLocaleID(nameof(Setting.RepairNow)), "Repair now" },
-                { m_Setting.GetOptionDescLocaleID(nameof(Setting.RepairNow)), "Bulldozes everything in the current city that belongs to a missing mod or asset: cars, props, surfaces, road markings, buildings (their residents and companies move out) and roads (junctions that other roads still use are kept and switched to a remaining road type). Also clears the hidden leftovers that would keep spawning broken objects or keep the load menu asking for the pack: transit line vehicle choices, street trees painted on roads, the map's requirement list, station transport statistics and leftover weather effects. It also restores missing power connections where a power line attaches to the middle of another line or road (this has nothing to do with missing mods), and tidies the save's internal list of used mods (housekeeping only). With Advanced cleanup on, it additionally fixes company brands, pending building upgrades, policies, service budgets and chirps. Afterwards, save your city under a NEW name and keep the original file as a backup. Note: nothing comes back if you re-subscribe the missing mod later." },
-                { m_Setting.GetOptionWarningLocaleID(nameof(Setting.RepairNow)), "This permanently bulldozes everything whose source mod or asset is missing (objects, buildings with their occupants, roads) and it will not come back even if you re-subscribe that mod later. If a pack is only disabled in your playset, enable it instead. Keep your original savegame as a backup and save the repaired city under a new name. Continue?" },
+                { m_Setting.GetOptionDescLocaleID(nameof(Setting.RepairNow)), "Runs the repairs turned on in the \"Repair options\" tab on the city you have loaded." },
+                { m_Setting.GetOptionWarningLocaleID(nameof(Setting.RepairNow)), "What the repair removes is gone for good once you save, also if you subscribe to the mod again later. Content of a pack that is only temporarily disabled in your playset is removed too, so enable the pack first if you want to keep it. Save the repaired city under a new name and keep the original save. Continue?" },
 
-                { m_Setting.GetOptionLabelLocaleID(nameof(Setting.AutoRepairOnLoad)), "Repair automatically on load" },
-                { m_Setting.GetOptionDescLocaleID(nameof(Setting.AutoRepairOnLoad)), "Runs the same repair as 'Repair now' a moment after every savegame finishes loading. Leftovers of mods you remove later are cleaned before they can cause a crash, and missing power connections are restored even in a save with no missing content. Off by default so the first repair is always your own decision. Careful: a pack that is merely disabled in your playset, or a save made for a different playset, loses its content the same way. With Advanced cleanup on, the automatic repair includes the advanced part as well." },
+                { m_Setting.GetOptionLabelLocaleID(nameof(Setting.AutoRepairOnLoad)), "Repair automatically on load (Crash Prevention)" },
+                { m_Setting.GetOptionDescLocaleID(nameof(Setting.AutoRepairOnLoad)), "Runs the repairs turned on in the \"Repair options\" tab right after every city loads. Use it to prevent crashes before they happen. Careful, content of a pack that is only disabled in your playset is removed too, and so are buildings whose zone mod is disabled." },
 
-                { m_Setting.GetOptionLabelLocaleID(nameof(Setting.AdvancedCleanup)), "Advanced cleanup" },
-                { m_Setting.GetOptionDescLocaleID(nameof(Setting.AdvancedCleanup)), "Only needed when the load menu still shows the 'missing content' warning after a normal repair. Repair now then also fixes the remaining data that points at missing assets: company brands (a new brand is picked), pending building upgrades into a missing building (the upgrade is cancelled, the building stays), policies, service budgets and chirps. Each is handled the way the game itself would, but this touches more than placed objects, so leave it off unless you need it. It applies to Repair now and, if the automatic repair is on, to that as well. Check the load menu entry of the NEW save afterwards; the original file always keeps its warning." },
+                { m_Setting.GetOptionLabelLocaleID(nameof(Setting.EnableAll)), "Enable all (recommended)" },
+                { m_Setting.GetOptionDescLocaleID(nameof(Setting.EnableAll)), "Turns on every option below." },
             };
+            Option(entries, nameof(Setting.BrokenObjects), "Remove broken objects and roads",
+                "Removes buildings, vehicles, props and roads whose mod or asset is missing or got mixed up in the save, and their residents and companies move out. With this off nothing broken is removed. " + kCanCrash);
+            Option(entries, nameof(Setting.ZonelessBuildings), "Remove buildings without a zone",
+                "Removes buildings whose asset has no working zone (asset bug or disabled zone mod), but signature buildings are only reported. " + kCanCrash);
+            Option(entries, nameof(Setting.PowerLinks), "Restore power connections",
+                "Reconnects power lines that are attached to the middle of another power line or road but carry no power.");
+            Option(entries, nameof(Setting.TransitVehicles), "Reset transit line vehicles",
+                "Sets transit lines that use a missing vehicle back to random vehicles. " + kKeepsWarning);
+            Option(entries, nameof(Setting.StreetTrees), "Reset street trees",
+                "Gives roads painted with missing trees their default trees back. " + kCanCrash);
+            Option(entries, nameof(Setting.MapRequirements), "Remove missing map requirements",
+                "Removes missing packs from the list of content the map requires. " + kKeepsWarning);
+            Option(entries, nameof(Setting.TransportStatistics), "Remove missing station statistics",
+                "Removes the cargo and passenger statistics of missing station types. " + kKeepsWarning);
+            Option(entries, nameof(Setting.WeatherEffects), "Reset missing weather",
+                "Removes missing weather effects and re-rolls the weather. " + kKeepsWarning);
+            Option(entries, nameof(Setting.CompanyBrands), "Replace missing company brands",
+                "Gives companies with a missing brand a new random one, or none if they have no other brand to pick. " + kKeepsWarning);
+            Option(entries, nameof(Setting.LevelUps), "Cancel level-ups to missing buildings",
+                "Cancels level-ups that would turn a building into a missing one, so the building stays as it is. " + kKeepsWarning);
+            Option(entries, nameof(Setting.Policies), "Remove missing policies",
+                "Removes policies that belong to missing mods. " + kKeepsWarning);
+            Option(entries, nameof(Setting.ServiceBudgets), "Remove missing service budgets",
+                "Removes budget settings of missing services. " + kKeepsWarning);
+            Option(entries, nameof(Setting.Chirps), "Remove chirps about missing assets",
+                "Removes chirps that mention missing assets. " + kKeepsWarning);
+            Option(entries, nameof(Setting.ModList), "Clean up the mod list",
+                "Removes mods you no longer use, and old versions of mods, from the list of mods the save remembers. " + kHarmless);
+            return entries;
+        }
+
+        private void Option(Dictionary<string, string> entries, string name, string label, string description)
+        {
+            entries.Add(m_Setting.GetOptionLabelLocaleID(name), label);
+            entries.Add(m_Setting.GetOptionDescLocaleID(name), description);
         }
 
         public void Unload()

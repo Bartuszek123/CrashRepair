@@ -12,12 +12,16 @@ namespace CrashRepair
     /// </summary>
     internal static class MissingPrefabDetector
     {
-        /// <summary>True for a live entity that carries prefab data (real or placeholder).</summary>
+        /// <summary>True when the entity carries PrefabData (a real prefab or a placeholder); Entity.Null is not one.</summary>
         public static bool IsPrefabEntity(EntityManager entityManager, Entity entity)
         {
             return entity != Entity.Null && entityManager.HasComponent<PrefabData>(entity);
         }
 
+        /// <summary>
+        /// The prefab is gone or is an obsolete placeholder. Entity.Null counts as
+        /// missing here; <see cref="PrefabVerdicts.IsMissing"/> treats it as "no reference".
+        /// </summary>
         public static bool IsMissing(EntityManager entityManager, PrefabSystem prefabSystem, Entity prefab)
         {
             if (!IsPrefabEntity(entityManager, prefab))

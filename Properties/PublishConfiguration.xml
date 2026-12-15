@@ -4,51 +4,53 @@
 	<!--Name of the mod to display to players-->
 	<DisplayName Value="Crash Repair" />
 	<!--Short description of the mod-->
-	<ShortDescription Value="Does your city crash or show the &quot;missing mods&quot; warning since you removed mods or assets? This mod cleans the broken leftovers of missing content, so your save loads clean and runs stable." />
+	<ShortDescription Value="Does your city crash or show the missing content warning since you changed your playset? This mod finds the broken leftovers in your save and repairs them. Not only missing assets anymore!" />
 	<!--Long description of the mod. Single line or multi line. Supports minimal markdown subset-->
 	<LongDescription>
 # Does your city crash ever since you made some changes to your playset?
 
-It probably looks like this: you unsubscribe from a few mods or asset packs, your city still **seems to** work fine, nothing happens for an hour, maybe more... and then the game crashes to desktop (not very good). No error, no nothing, and YOU feel like you just wasted HUNDREDS of hours on a city just for it to get corrupted :( .
+It probably looks like this: you unsubscribe from a few mods or asset packs, your city still **seems to** work fine, nothing happens for an hour, maybe more... and then the game crashes to desktop! No error, no nothing, and you feel like you just wasted so many hours on a city just for it to get corrupted :(
 
-The reason? every object that removed content ever placed in your city (cars, props, surfaces, road markings, buildings, roads) is still sitting in the save, pointing at something that no longer exists (because you uninstalled the mod). Sooner or later the simulation **touches** one of those broken leftovers and the game goes down (very bad).
+The reason? When you remove a mod or an asset pack, everything it ever put in your city stays in the save, and now it points at something that no longer exists. Sooner or later the simulation **touches** one of those broken leftovers and the game goes down.
 
-It's exactly what happened to my city, and it's why I made this mod. If your save loads but keeps crashing after you changed your playset, there is a good chance it can be repaired with this mod (yippe!! your save is not gone forever :)).
+It's exactly what was happening to my city, and it's why I made this mod.
+
+# Not only missing assets anymore
+
+By now it is a whole collection of save fixes:
+
+- Removes objects, buildings and roads left behind by removed mods and assets.
+- Removes objects that got mixed up in the save and point at the wrong kind of asset (the game can crash when you bulldoze a road next to them).
+- Bulldozes buildings whose asset has no working zone (they can crash the game too).
+- Restores missing or broken power connections.
+- Cleans the leftovers that keep the "missing content" warning in the load menu.
+
+Each fix has its own toggle in the **"Repair options"** tab. The details are on GitHub (link on this page).
 
 # How to fix your save
 
-1. Load the affected city. The mod scans it automatically and shows what it found in the mod's options (nothing is deleted yet, just showing what it found for now).
-2. Press **"Repair now"** button (also in the mod's options) and confirm.
+1. Load the affected city. The mod scans it automatically and shows what it found in the mod's options (nothing is deleted yet).
+2. Press the **"Repair now"** button (also in the mod's options) and confirm.
 3. Save the city **under a new name** and keep the original file as a backup.
 
-That's it. My city that kept crashing within an hour ran for hours afterwards without a single problem (yippe its fixed now).
+That's it! My city that kept crashing within an hour ran for hours afterwards without a single problem.
+
+**Before you press the button:**
+
+- What the repair removes does not come back if you subscribe to the mod again later. That is what the backup is for.
+- A pack that is only **temporarily disabled** in your playset counts as missing, so its content is removed too. Enable it first if you want to keep it.
+- Your savegame file on disk is not touched until you save.
+- **This mod is not a miracle fix.** It can't fix every crash, and it will **not** fix saves that crash while loading.
 
 # Keep it clean automatically
 
-In the options there is also a **"Repair automatically on load"** toggle. (It's off by default so the first repair is always your own decision :) )
-**I recommend** turning it on, because with automatic mode, you can **safely remove mods and assets without worrying about your save getting corrupted!** (hopefully, it worked for me but i didnt try every single mod, so it's possible something can still happen)
-(Keep in mind that if you load a save that was made with another playset, the automatic repair can delete some objects you might want to keep, so if you want to be safe, disable automatic repair and resubscribe to the mods for missing assets you want to keep, and then reenable or just press the repair button)
+In the options there is also a **"Repair automatically on load (Crash Prevention)"** toggle. (It's off by default so the first repair is always your own decision :) )
+**I recommend** turning it on, because with automatic mode, you can **safely remove mods and assets without worrying about your save getting corrupted!** (hopefully, it worked for me but I didn't try every single mod)
+(Keep in mind that if you load a save that was made with another playset, the automatic repair can delete some objects you might want to keep.)
 
-# Notes
+# Still crashing? Tell me!
 
-- **Removal of objects is permanent in the repaired save.** If you re-subscribe to the removed mod later, the deleted objects will NOT come back (the repaired save no longer contains them). If you plan on adding a mod back, keep the original save!
-- This mod will **not** fix saves that are already corrupted and crash on load. It only works for saves that load normally and crash later.
-- The repair also tidies the save's internal list of mods that were ever used in it (the game only ever adds to that list). Don't be scared by the number, an old city easily has 100+ stale entries because most of them are just old versions of mods you still use. This is housekeeping, it doesn't change anything visible.
-- The normal repair also restores missing power connections where a power line attaches to the middle of another line or road. This has nothing to do with missing mods, so it also applies to healthy saves.
-- Your savegame file on disk is **never** touched. The repair happens in the loaded city and only becomes permanent when you save.
-- A detailed list of everything found (which missing asset, how many objects) is in `ModsData/CrashRepair/` and `Logs/CrashRepair.log`.
-
-# Load menu still asks you to subscribe to a removed asset pack?
-
-Deleting the placed objects is usually enough. The normal repair also clears the hidden leftovers that keep a removed pack listed as required: a transit line's chosen vehicle (the line uses random vehicles again), trees painted on a road (the default street trees come back), the map's requirement list, the transport statistics the game keeps per station type, and a leftover weather effect (the weather is re-rolled). The scan result in the options tells you what it found.
-
-Sometimes something else still points at the missing content: a company brand, a pending building upgrade, a policy, a service budget, a chirp. For those there is the **"Advanced cleanup"** toggle (off by default). Turn it on and press **"Repair now"** again, it fixes each of them the way the game itself would. When it is on, the automatic repair includes it too. It touches more than placed objects, so leave it off unless you need it. If the scan says a missing asset is held by data this mod doesn't handle (for example another mod's own data), the warning can't be removed by this mod.
-
-The scan also tells you when a "missing" pack is only **disabled in your playset** (enable it instead of repairing if you want to keep its content), and when a missing asset was removed from a pack you still have **enabled** (repaired the same way, but there is nothing to subscribe to).
-
-# How it works
-
-The game keeps an empty placeholder for every missing asset a save references (most likely so that when you load a save with the wrong playset, it doesn't get fucked). Crash Repair finds all objects pointing at placeholders like that and deletes them through the game's regular bulldoze pipeline (so everything can clean up its references properly). Only objects whose source content is **verifiably** missing are touched (runtime data the game manages itself (road compositions, effects, paths) is **explicitly** excluded from the scan).
+If your city still crashes after the repair, or the mod could not repair something, write in the forum thread or message me on the Cities: Skylines Modding Discord, and attach your **Logs/CrashRepair.log** and the game's **Player.log**. Most of these fixes started as somebody's report :)
 	</LongDescription>
 	<!--Thumbnail-->
 	<Thumbnail Value="Properties/Thumbnail.png" />
@@ -59,16 +61,19 @@ The game keeps an empty placeholder for every missing asset a save references (m
 	<!--Link to the forum post where the mod can be discussed-->
 	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/crash-repair-mod.1939342/" />
 	<!--Version of the mod-->
-	<ModVersion Value="1.3.0" />
+	<ModVersion Value="1.4.0" />
 	<!--Recommended version of the base game to use the mod-->
-	<GameVersion Value="1.6.*" />
+	<GameVersion Value="1.7.*" />
 	<!--Dependency for the mod, can be set multiple times-->
 	<Dependency Id="" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
 	<ChangeLog>
-v1.3.0
-- New: the repair restores missing power connections where a power line attaches to the middle of another line or road (the game logs these as "ElectricityFlowEdge for connected node ... not found!").
-- Stability fixes.
+v1.4.0
+- Every repair now has its own toggle in the "Repair options" tab (all on by default). The "Advanced cleanup" toggle is gone. If you use the automatic repair, it now does everything that is ticked, so untick what you don't want.
+- New: removes buildings whose asset has no working zone (asset bug or a disabled zone mod). They can crash the game. You also get a report to send to the asset's author. Signature buildings are only reported. (Thanks to chaosfun)
+- New: removes objects that got mixed up in the save and point at the wrong kind of asset (like a fence that thinks it is a menu category). They can crash the game when you bulldoze a road next to them. (Thanks to Biffa)
+- Broken objects and broken roads are now one option, "Remove broken objects and roads". Removing only one of the two could crash the game.
+- The scan result is easier to read. One line at the top tells you what to do, and every line starts with a label like [SEVERE] (can crash the game), [WARNING] or [FIXED].
 	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme"-->
 	<ExternalLink Type="kofi" Url="https://ko-fi.com/bartuszek" />
