@@ -1,5 +1,41 @@
 # ChangeLog
 
+## v1.4.0
+- Every repair has its own toggle under "Repair options", with a short description, plus
+  an "Enable all (recommended)" button. All are on by default. This replaces the split into
+  the normal repair and "Advanced cleanup"; unchecked options are still scanned and reported.
+  If you use the automatic repair, it now also covers what Advanced cleanup used to gate
+  (brands, upgrades, policies, budgets, chirps); untick any you do not want.
+- New check: buildings whose asset has no usable zone (no zone set in the asset, an asset bug,
+  or a zone from a zone mod that is not enabled). The game's upkeep and about ten other
+  simulation jobs read zone data from such a building unchecked, which can crash the game. The
+  scan writes one report per source mod (asset names, link, fix) to
+  ModsData/CrashRepair/AssetBugs/ for the mod author, and the repair bulldozes the placed
+  copies. Signature buildings are only reported, never bulldozed automatically.
+- New check: objects whose saved asset reference points at an installed asset of the wrong
+  kind (a net lane pointing at an asset-menu category, a prop at a road type, a decal at a
+  surface). Nothing is missing, so earlier versions passed them, but the game reads lane,
+  road, surface or object data from that asset unchecked as soon as something nearby is
+  rebuilt: a crash to desktop when bulldozing a road next to one. They count as broken
+  objects and are removed with them (decal containers and their junctions with the roads).
+  Found in a save where bulldozing one road always crashed the game.
+- Broken objects and broken roads are one option, "Remove broken objects and roads". A road
+  rebuilt after a removal reads the lanes, objects and junctions around it unchecked, so
+  removing only one of the two could crash the game. With the option off nothing broken is
+  removed and the repair rebuilds nothing: the other options still clean their data, and
+  buildings without a zone that have their own roads or paths are kept.
+- Utility lanes (pipes, cables, fences) that point at an asset without utility lane data count
+  as the wrong kind too.
+- A broken junction still used by live roads, none of a road type it can take, is no longer
+  switched to an unsuitable type: it stays, is reported as [SEVERE] with its id in the log, and
+  nothing is rebuilt in that run.
+- Every status line in the options starts with a severity label: [SEVERE] (can still crash
+  the game), [WARNING], [FIXED], [OK], [INFO], [ERROR]. The labels tell the final outcome of
+  the run; a check that failed gets its own [ERROR] line.
+- The options page has two tabs. "Repair" shows one status line at the top (how bad it is and
+  what to do next), the Repair now button and the details. "Repair options" holds the toggles.
+- All texts in the options are rewritten: shorter and in plain words.
+
 ## v1.3.0
 - The repair restores missing power grid connections where a power line attaches to the
   middle of another line or road. The game only creates that connection when the pieces

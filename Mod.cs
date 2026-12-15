@@ -12,8 +12,18 @@ namespace CrashRepair
 
         public static Setting settings { get; private set; }
 
-        /// <summary>Human-readable result of the most recent scan, one line per finding, shown in the options UI.</summary>
-        public static string[] lastScanLines { get; internal set; } = new string[0];
+        /// <summary>Status lines of the most recent scan or repair, one per step with something to say, shown in the options UI.</summary>
+        public static string[] lastScanLines { get; private set; } = System.Array.Empty<string>();
+
+        /// <summary>One-line verdict over <see cref="lastScanLines"/>, shown above them.</summary>
+        public static string lastScanSummary { get; private set; } = string.Empty;
+
+        /// <summary>Publishes the result of a scan (<paramref name="scan"/>) or of a repair to the options UI.</summary>
+        internal static void SetStatus(string[] lines, bool scan)
+        {
+            lastScanLines = lines;
+            lastScanSummary = StatusLabel.Summary(lines, scan);
+        }
 
         public void OnLoad(UpdateSystem updateSystem)
         {
@@ -28,10 +38,10 @@ namespace CrashRepair
             // behind every vanilla UpdateAfter registration (the DeserializationBarrier
             // and all PostDeserialize wrappers), so the scan sees the fully loaded
             // world. UpdateAt would land it in the middle band, before those.
-            updateSystem.UpdateAfter<AutoRepairSystem>(SystemUpdatePhase.Deserialize);
+            updateSystem.UpdateAfter<LoadScanSystem>(SystemUpdatePhase.Deserialize);
             // PreTool runs inside ToolSystem before PostTool (SubElementDeleteSystem)
             // and the Modification phases: the same frame path a bulldozed object takes.
-            updateSystem.UpdateAt<ManualRepairSystem>(SystemUpdatePhase.PreTool);
+            updateSystem.UpdateAt<RepairRunSystem>(SystemUpdatePhase.PreTool);
         }
 
         public void OnDispose()
@@ -39,7 +49,7 @@ namespace CrashRepair
             log.Info(nameof(OnDispose));
             settings?.UnregisterInOptionsUI();
             settings = null;
-            lastScanLines = new string[0];
+            SetStatus(System.Array.Empty<string>(), true);
         }
     }
 }
