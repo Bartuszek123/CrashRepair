@@ -12,30 +12,37 @@ namespace CrashRepair
     /// vehicles, and before the Modification phases that clean every other
     /// owner-side reference, so a Deleted tag set here travels the same frame as
     /// a bulldozed object's. Triggered by the "Repair now" button, or scheduled by
-    /// <see cref="AutoRepairSystem"/> a few frames after loading, once the net
+    /// <see cref="LoadScanSystem"/> a few frames after loading, once the net
     /// search tree has been rebuilt. Disabled until scheduled; disables itself
     /// again afterwards.
     /// </summary>
-    public partial class ManualRepairSystem : RepairSystemBase
+    public partial class RepairRunSystem : RepairSystemBase
     {
-        private RepairMode m_Mode;
+        private RepairOptions m_Options;
         private int m_Countdown;
         private bool m_FinishPending;
+        private ToolSystem m_ToolSystem;
+        private DefaultToolSystem m_DefaultTool;
 
         [Preserve]
         protected override void OnCreate()
         {
             base.OnCreate();
+            m_ToolSystem = World.GetOrCreateSystemManaged<ToolSystem>();
+            m_DefaultTool = World.GetOrCreateSystemManaged<DefaultToolSystem>();
             Enabled = false;
         }
 
-        /// <summary>Runs <paramref name="mode"/> after <paramref name="delayFrames"/> frames.</summary>
-        public void Schedule(RepairMode mode, int delayFrames)
+        /// <summary>
+        /// Queues a repair with <paramref name="options"/>; it runs <paramref name="delayFrames"/>
+        /// frames after any loading screen has ended.
+        /// </summary>
+        public void Schedule(RepairOptions options, int delayFrames)
         {
             // A follow-up still owed by the previous run must not be lost.
             if (m_FinishPending)
                 FinishRepair();
-            m_Mode = mode;
+            m_Options = options;
             m_Countdown = delayFrames;
             m_FinishPending = false;
             Enabled = true;
@@ -69,9 +76,8 @@ namespace CrashRepair
             // A road or object tool still holds Temp copies of the originals from the
             // previous frame; switching to the default tool makes ToolSystem discard
             // them this frame, before anything is deleted.
-            var toolSystem = World.GetOrCreateSystemManaged<ToolSystem>();
-            toolSystem.activeTool = World.GetOrCreateSystemManaged<DefaultToolSystem>();
-            m_FinishPending = RunRepair(m_Mode);
+            m_ToolSystem.activeTool = m_DefaultTool;
+            m_FinishPending = RunRepair(m_Options);
             if (!m_FinishPending)
                 Enabled = false;
         }

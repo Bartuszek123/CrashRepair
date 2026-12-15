@@ -1,3 +1,5 @@
+using System.Linq;
+using System.Reflection;
 using Colossal.IO.AssetDatabase;
 using Game;
 using Game.Modding;
@@ -9,19 +11,43 @@ using Unity.Entities;
 namespace CrashRepair
 {
     [FileLocation("ModsSettings/" + nameof(CrashRepair) + "/" + nameof(CrashRepair))]
-    [SettingsUIGroupOrder(kStatusGroup, kRepairGroup)]
-    [SettingsUIShowGroupName(kStatusGroup, kRepairGroup)]
+    [SettingsUITabOrder(kSection, kOptionsTab)]
+    [SettingsUIGroupOrder(kSummaryGroup, kRepairGroup, kStatusGroup, kOptionsGroup)]
+    [SettingsUIShowGroupName(kSummaryGroup, kRepairGroup, kStatusGroup, kOptionsGroup)]
     public class Setting : ModSetting
     {
+        // Two tabs: the verdict, the repair button and the details on the first,
+        // the per-repair toggles on their own so the first page stays short.
         public const string kSection = "Main";
+        public const string kOptionsTab = "OptionsTab";
+        public const string kSummaryGroup = "Summary";
         public const string kStatusGroup = "Status";
         public const string kRepairGroup = "Repair";
-        /// <summary>Number of StatusLine slots below; keep in sync when adding one.</summary>
+        public const string kOptionsGroup = "Options";
+        /// <summary>Number of StatusLine slots below; the static constructor checks it.</summary>
         public const int kStatusLines = 12;
+
+        static Setting()
+        {
+            int slots = typeof(Setting).GetProperties().Count(p => p.Name.StartsWith("StatusLine"));
+            if (slots != kStatusLines)
+                throw new System.InvalidOperationException($"Setting has {slots} StatusLine properties, kStatusLines says {kStatusLines}");
+        }
 
         public Setting(IMod mod) : base(mod)
         {
+            // The game never calls SetDefaults on a mod's setting, and LoadSettings only
+            // overwrites the keys present in the file: without this, options added in a
+            // later version would load as false for every existing user.
+            SetDefaults();
         }
+
+        private const string kNoScanSummary = "Nothing scanned yet. Load a city and it is scanned automatically.";
+        private const string kNoScanDetails = "Nothing to show yet.";
+
+        /// <summary>The one-line verdict at the top of the page.</summary>
+        public static LocalizedString SummaryText() =>
+            LocalizedString.Value(Mod.lastScanLines.Length == 0 ? kNoScanSummary : Mod.lastScanSummary);
 
         // The scan result is shown as one text widget per line, the way the game
         // shows its modding disclaimer: a read-only string with
@@ -32,7 +58,7 @@ namespace CrashRepair
         {
             string[] lines = Mod.lastScanLines;
             if (lines.Length == 0)
-                return LocalizedString.Value(index == 0 ? "No scan yet — load a savegame first." : string.Empty);
+                return LocalizedString.Value(index == 0 ? kNoScanDetails : string.Empty);
             // More lines than slots: the last slot keeps the closing "Details"
             // pointer; the log has every line.
             if (lines.Length > kStatusLines && index == kStatusLines - 1)
@@ -66,6 +92,11 @@ namespace CrashRepair
         public static bool HideLine9() => HideLine(9);
         public static bool HideLine10() => HideLine(10);
         public static bool HideLine11() => HideLine(11);
+
+        [SettingsUISection(kSection, kSummaryGroup)]
+        [SettingsUIMultilineText]
+        [SettingsUIDisplayName(typeof(Setting), nameof(SummaryText))]
+        public string Summary => string.Empty;
 
         [SettingsUISection(kSection, kStatusGroup)]
         [SettingsUIMultilineText]
@@ -147,29 +178,106 @@ namespace CrashRepair
             set
             {
                 World.DefaultGameObjectInjectionWorld
-                    .GetOrCreateSystemManaged<ManualRepairSystem>()
-                    .Schedule(AdvancedCleanup ? RepairSystemBase.RepairMode.RepairAdvanced
-                        : RepairSystemBase.RepairMode.Repair, 0);
+                    .GetOrCreateSystemManaged<RepairRunSystem>()
+                    .Schedule(ToOptions(), 0);
             }
         }
 
         [SettingsUISection(kSection, kRepairGroup)]
         public bool AutoRepairOnLoad { get; set; }
 
+        // The "What to repair" group: what a repair (Repair now or the automatic one)
+        // may change. A scan always reports everything, whatever is checked here.
+        // EnableAll checks every option.
+        [SettingsUIButton]
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool EnableAll
+        {
+            set
+            {
+                SetOptions(true);
+                ApplyAndSave();
+            }
+        }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool BrokenObjects { get; set; }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool ZonelessBuildings { get; set; }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool PowerLinks { get; set; }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool TransitVehicles { get; set; }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool StreetTrees { get; set; }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool MapRequirements { get; set; }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool TransportStatistics { get; set; }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool WeatherEffects { get; set; }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool CompanyBrands { get; set; }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool LevelUps { get; set; }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool Policies { get; set; }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool ServiceBudgets { get; set; }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool Chirps { get; set; }
+
+        [SettingsUISection(kOptionsTab, kOptionsGroup)]
+        public bool ModList { get; set; }
+
         /// <summary>
-        /// Also repairs the references outside placed objects that need more than a delete
-        /// (company brands, pending upgrades, policies, service budgets, chirps).
-        /// Applies to "Repair now" and to the automatic repair alike.
+        /// Each <see cref="RepairOption"/> with the toggle of the same name.
+        /// Built once; a toggle missing for an option fails here, at load, rather
+        /// than leaving that option silently off.
         /// </summary>
-        [SettingsUISection(kSection, kRepairGroup)]
-        public bool AdvancedCleanup { get; set; }
+        private static readonly (RepairOption option, PropertyInfo toggle)[] kToggles = System.Enum
+            .GetValues(typeof(RepairOption)).Cast<RepairOption>()
+            .Where(o => o != RepairOption.None)
+            .Select(o => (o, typeof(Setting).GetProperty(o.ToString())
+                ?? throw new System.MissingMemberException(nameof(Setting), o.ToString())))
+            .ToArray();
+
+        private void SetOptions(bool value)
+        {
+            foreach (var (_, toggle) in kToggles)
+                toggle.SetValue(this, value);
+        }
+
+        /// <summary>Snapshot of the options for one repair run.</summary>
+        public RepairOptions ToOptions()
+        {
+            RepairOption enabled = RepairOption.None;
+            foreach (var (option, toggle) in kToggles)
+            {
+                if ((bool)toggle.GetValue(this))
+                    enabled |= option;
+            }
+            return new RepairOptions(enabled);
+        }
 
         public bool IsNotInGame() => !GameManager.instance.gameMode.IsGame();
 
         public override void SetDefaults()
         {
             AutoRepairOnLoad = false;
-            AdvancedCleanup = false;
+            SetOptions(true);
         }
     }
 }

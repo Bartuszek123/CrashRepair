@@ -14,29 +14,31 @@ namespace CrashRepair
     /// full pass in Modification5 of the first frame) and a Deleted tag travels
     /// the same frame path as a bulldozed object's.
     /// </summary>
-    public partial class AutoRepairSystem : RepairSystemBase
+    public partial class LoadScanSystem : RepairSystemBase
     {
         private const int kRepairDelayFrames = 2;
 
         private LoadGameSystem m_LoadGameSystem;
-        private ManualRepairSystem m_ManualRepairSystem;
+        private RepairRunSystem m_RepairRun;
 
         [Preserve]
         protected override void OnCreate()
         {
             base.OnCreate();
             m_LoadGameSystem = World.GetOrCreateSystemManaged<LoadGameSystem>();
-            m_ManualRepairSystem = World.GetOrCreateSystemManaged<ManualRepairSystem>();
+            m_RepairRun = World.GetOrCreateSystemManaged<RepairRunSystem>();
         }
 
         [Preserve]
         protected override void OnUpdate()
         {
+            // The Deserialize phase also runs for new games and the editor; only a
+            // savegame load is scanned.
             if (m_LoadGameSystem.context.purpose != Purpose.LoadGame)
                 return;
-            RunRepair(RepairMode.Scan);
+            RunRepair(RepairOptions.Scan);
             if (Mod.settings != null && Mod.settings.AutoRepairOnLoad)
-                m_ManualRepairSystem.Schedule(Mod.settings.AdvancedCleanup ? RepairMode.RepairAdvanced : RepairMode.Repair, kRepairDelayFrames);
+                m_RepairRun.Schedule(Mod.settings.ToOptions(), kRepairDelayFrames);
         }
     }
 }

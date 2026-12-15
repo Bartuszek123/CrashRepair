@@ -3,7 +3,6 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using Colossal.Entities;
-using Colossal.PSI.Environment;
 using Colossal.Serialization.Entities;
 using Game.Buildings;
 using Game.City;
@@ -26,11 +25,10 @@ namespace CrashRepair
     /// References to missing prefabs that live outside PrefabRef. The game follows
     /// these when it saves (PrimaryPrefabReferencesSystem), so any of them keeps the
     /// removed asset pack listed as required content and the load menu keeps asking
-    /// to subscribe to it. Scans always; the basic kinds are fixed by every repair,
-    /// the advanced kinds only with Advanced cleanup on. Each kind is handled the way the game itself
-    /// handles the equivalent player action. This class owns the catalogue of
-    /// reference kinds, including the content-prerequisite chain used to tell which
-    /// placeholders are held by data nobody here knows about.
+    /// to subscribe to it. Scans always; each kind is fixed when its repair option is
+    /// on, where possible the way the game itself cleans the same data. This class
+    /// owns the catalogue of reference kinds, and the prefab-to-prefab link walk that
+    /// tells which placeholders are held by data nobody here knows about.
     /// </summary>
     internal sealed class SecondaryReferences
     {
@@ -40,10 +38,23 @@ namespace CrashRepair
             public Entity m_Holder;
             public Entity m_Prefab;
             public string m_Action;
+            public Outcome m_Outcome;
         }
 
-        private const string kNotFixable = "not fixable";
+        private const string kNotFixable = "missing";
         private const string kFound = "found";
+
+        // Kind names: the row label in the status and CSV, and the name a failed scan reports under.
+        private const string kMapRequirement = "map requirement";
+        private const string kTransportUsage = "station statistic";
+        private const string kWeatherEffect = "weather effect";
+        private const string kTransitVehicle = "transit line vehicle";
+        private const string kStreetTrees = "street trees";
+        private const string kCompanyBrand = "company brand";
+        private const string kLevelUp = "building level-up";
+        private const string kPolicy = "policy";
+        private const string kServiceBudget = "service budget";
+        private const string kChirp = "chirp";
 
         private readonly EntityManager m_EntityManager;
         private readonly PrefabSystem m_PrefabSystem;
@@ -61,19 +72,31 @@ namespace CrashRepair
         private readonly EntityQuery m_ChirpQuery;
         private readonly EntityQuery m_SubReplacementQuery;
         private readonly EntityQuery m_PlaceholderQuery;
-        // Reassigned per run: shares the PrefabRef scan's missing-prefab cache.
-        private Dictionary<Entity, bool> m_Verdicts = new Dictionary<Entity, bool>();
+        // Shared with the PrefabRef scan; the owner clears it per run.
+        private readonly PrefabVerdicts m_Verdicts;
 
         /// <summary>Every reference found, in scan order.</summary>
         public readonly List<Row> rows = new List<Row>();
+
+        /// <summary>
+        /// Some found references are left that can crash the game: missing street trees
+        /// are spawned again as broken objects every time their road is rebuilt.
+        /// </summary>
+        public bool pendingCrashRisk => rows.Any(r => r.m_Outcome == Outcome.Pending && r.m_Kind == kStreetTrees);
         /// <summary>Kinds whose scan threw; the rest of the pass still ran.</summary>
         public readonly List<string> failedKinds = new List<string>();
+        /// <summary>Holders the last run changed that need Updated (street-tree edges, policy holders).</summary>
+        public readonly List<Entity> toUpdate = new List<Entity>();
+        /// <summary>Entities the last run wants deleted (chirps); the caller queues them with its own deletions.</summary>
+        public readonly List<Entity> toDelete = new List<Entity>();
 
-        public SecondaryReferences(World world, PrefabSystem prefabSystem, CityConfigurationSystem cityConfiguration)
+        public SecondaryReferences(World world, PrefabSystem prefabSystem, CityConfigurationSystem cityConfiguration,
+            PrefabVerdicts verdicts)
         {
             m_EntityManager = world.EntityManager;
             m_PrefabSystem = prefabSystem;
             m_CityConfiguration = cityConfiguration;
+            m_Verdicts = verdicts;
             m_ZoneBuiltRequirement = world.GetOrCreateSystemManaged<ZoneBuiltRequirementSystem>();
             m_Climate = world.GetOrCreateSystemManaged<ClimateSystem>();
             m_Planetary = world.GetOrCreateSystemManaged<PlanetarySystem>();
@@ -98,75 +121,72 @@ namespace CrashRepair
                 .Build(m_EntityManager);
         }
 
-        private EntityQuery Live(params ComponentType[] all)
-        {
-            var types = new List<ComponentType>(all)
-            {
-                ComponentType.Exclude<Temp>(),
-                ComponentType.Exclude<Deleted>()
-            };
-            return m_EntityManager.CreateEntityQuery(types.ToArray());
-        }
+        private EntityQuery Live(params ComponentType[] all) =>
+            m_EntityManager.CreateEntityQuery(all.Concat(new[] { ComponentType.Exclude<Temp>(), ComponentType.Exclude<Deleted>() }).ToArray());
 
         /// <summary>
-        /// Runs every scan. <paramref name="fixBasic"/> repairs the kinds that belong
-        /// to every repair: a transit line's missing vehicle model and a road's missing
-        /// street trees keep spawning broken entities (a crash risk), a missing
-        /// weather effect throws in ClimateSystem on every load; the map's
-        /// requirement list and the per-station-type transport statistics are metadata
-        /// only. <paramref name="fixAdvanced"/> repairs the rest (brands, level-ups,
-        /// policies, budgets, chirps). <paramref name="verdicts"/> is the missing-prefab
-        /// cache shared with the PrefabRef scan (filled here for prefabs it did not see).
-        /// The caller must have completed all jobs: buffers are written directly.
+        /// Runs every scan and repairs the kinds <paramref name="options"/> allow. A
+        /// road's missing street trees keep spawning broken entities (a crash risk); a
+        /// transit line's missing vehicle model only keeps the pack in the save's
+        /// requirements (vehicle selection skips placeholders); a missing weather effect
+        /// throws in ClimateSystem on every load; the map's requirement list and the
+        /// per-station-type transport statistics are metadata only; brands, level-ups,
+        /// policies, budgets and chirps touch live simulation data; a missing city theme
+        /// or climate is only reported.
+        /// The prefab verdict cache is shared with the PrefabRef scan (filled here for
+        /// prefabs it did not see). <paramref name="rebuilt"/> tells the entities this
+        /// run will mark Updated: their street trees are reset whatever the option
+        /// says, because a rebuilt edge would spawn the missing trees again at once.
+        /// Entities to mark Updated or Deleted are collected in <see cref="toUpdate"/> and
+        /// <see cref="toDelete"/> for the caller, which tags them (or not: nothing is
+        /// rebuilt while something broken stays). The caller must have completed all
+        /// jobs: buffers are written directly.
         /// </summary>
-        public void Run(bool fixBasic, bool fixAdvanced, Dictionary<Entity, bool> verdicts)
+        public void Run(RepairOptions options, System.Func<Entity, bool> rebuilt)
         {
             rows.Clear();
             failedKinds.Clear();
-            m_Verdicts = verdicts;
+            toUpdate.Clear();
+            toDelete.Clear();
 
-            Guarded("map requirement", () => RequiredContent(fixBasic));
-            Guarded("transport usage statistic", () => TransportUsage(fixBasic));
-            Guarded("weather effect", () => WeatherEffects(fixBasic));
-            Guarded("transit line vehicle", () => VehicleModels(fixBasic));
-            Guarded("street trees", () => SubReplacements(fixBasic));
-            Guarded("company brand", () => CompanyBrands(fixAdvanced));
-            Guarded("building level-up", () => UnderConstructions(fixAdvanced));
-            Guarded("policy", () => Policies(fixAdvanced));
-            Guarded("service budget", () => PruneBuffers<ServiceBudgetData>(
-                m_ServiceBudgetQuery, ("service budget", "removed"), s => s.m_Service, fixAdvanced));
-            Guarded("chirp", () => Chirps(fixAdvanced));
+            // One pass per kind: fixes when its option is on.
+            void Pass(string kind, RepairOption option, System.Action<bool> pass) =>
+                Guarded(kind, () => pass(options.Has(option)));
+
+            Pass(kMapRequirement, RepairOption.MapRequirements, RequiredContent);
+            Pass(kTransportUsage, RepairOption.TransportStatistics, TransportUsage);
+            Pass(kWeatherEffect, RepairOption.WeatherEffects, WeatherEffects);
+            Pass(kTransitVehicle, RepairOption.TransitVehicles, VehicleModels);
+            Pass(kStreetTrees, RepairOption.StreetTrees, fix => SubReplacements(edge => fix || rebuilt(edge)));
+            Pass(kCompanyBrand, RepairOption.CompanyBrands, CompanyBrands);
+            Pass(kLevelUp, RepairOption.LevelUps, UnderConstructions);
+            Pass(kPolicy, RepairOption.Policies, Policies);
+            Pass(kServiceBudget, RepairOption.ServiceBudgets, fix => PruneBuffers<ServiceBudgetData>(
+                m_ServiceBudgetQuery, (kServiceBudget, "removed"), s => s.m_Service, _ => fix));
+            Pass(kChirp, RepairOption.Chirps, Chirps);
+            // Report only: no safe repair (the game reverts a missing climate itself at load).
             Guarded("city theme/climate", SystemReferences);
         }
 
         public enum Outcome
         {
-            All,
             /// <summary>Rows this run repaired.</summary>
             Repaired,
-            /// <summary>Rows found but left alone (a later repair, or the advanced cleanup, handles them).</summary>
+            /// <summary>Rows found but left alone (a scan, or the kind's option is off).</summary>
             Pending,
             /// <summary>Rows nothing here can repair.</summary>
             NotFixable
         }
 
-        private static readonly HashSet<string> kAdvancedKinds = new HashSet<string>
-        {
-            "company brand", "building level-up", "policy", "service budget", "chirp"
-        };
-
-        /// <summary>True when a pending row belongs to a kind only the advanced cleanup repairs.</summary>
-        public bool pendingNeedsAdvanced => rows.Any(r => r.m_Action == kFound && kAdvancedKinds.Contains(r.m_Kind));
-
-        /// <summary>Status text for one outcome, e.g. "street trees: reset ×13, company brand: found ×2".</summary>
-        public string Summary(Outcome outcome)
+        /// <summary>Status text for one outcome, or for every row plus the failed kinds when <paramref name="only"/> is null, e.g. "street trees reset ×13, company brand found ×2".</summary>
+        public string Summary(Outcome? only = null)
         {
             var parts = rows
-                .Where(r => Matches(r, outcome))
-                .GroupBy(r => r.m_Kind + ": " + r.m_Action)
+                .Where(r => only == null || r.m_Outcome == only)
+                .GroupBy(r => r.m_Kind + " " + r.m_Action)
                 .Select(g => $"{g.Key} ×{g.Count()}")
                 .ToList();
-            if (outcome == Outcome.All)
+            if (only == null)
             {
                 foreach (string kind in failedKinds)
                     parts.Add($"{kind}: FAILED (see log)");
@@ -174,79 +194,30 @@ namespace CrashRepair
             return string.Join(", ", parts);
         }
 
-        private static bool Matches(Row row, Outcome outcome)
-        {
-            switch (outcome)
-            {
-                case Outcome.Repaired: return row.m_Action != kFound && row.m_Action != kNotFixable;
-                case Outcome.Pending: return row.m_Action == kFound;
-                case Outcome.NotFixable: return row.m_Action == kNotFixable;
-                default: return true;
-            }
-        }
-
-        /// <summary>
-        /// Sorts the PDX packs behind the missing prefabs: <paramref name="disabled"/>
-        /// are still subscribed (their folder is in the mods cache) but not active in
-        /// the playset, and leave exactly the same placeholders as a removed pack;
-        /// <paramref name="trimmed"/> are active (their content prefab is live), so
-        /// the asset itself was dropped from the pack and the save's requirement on
-        /// the pack is legitimate.
-        /// </summary>
-        public void PackStates(out List<string> disabled, out List<string> trimmed)
-        {
-            disabled = new List<string>();
-            trimmed = new List<string>();
-            string root = Path.Combine(EnvPath.kUserDataPath, ".cache", "Mods", "pdx_mods");
-            foreach (KeyValuePair<Entity, bool> verdict in m_Verdicts)
-            {
-                if (!verdict.Value || !m_EntityManager.TryGetComponent(verdict.Key, out ModPrerequisiteData mod))
-                    continue;
-                Entity content = mod.m_ContentPrerequisite;
-                string name = m_PrefabSystem.GetPrefabName(content);
-                if (!name.StartsWith("Mod:"))
-                    continue;
-                string id = name.Substring(4);
-                if (disabled.Contains(id) || trimmed.Contains(id))
-                    continue;
-                if (m_EntityManager.HasComponent<PrefabData>(content) && m_EntityManager.IsComponentEnabled<PrefabData>(content))
-                    trimmed.Add(id);
-                else if (Directory.Exists(root) && Directory.GetDirectories(root, id + "_*").Length > 0)
-                    disabled.Add(id);
-            }
-        }
-
-        // Modifier refresh already skips policies whose prefab has no data; Updated on
-        // the holder makes the game recompute anyway, except on the city entity, which
-        // has no Updated-driven refresh.
+        // Modifier refresh (BuildingModifierInitializeSystem, CityModifierUpdateSystem
+        // and the district and route ones) already skips policies whose prefab has no
+        // data; Updated on the holder makes the game recompute anyway, except on the
+        // city entity, which has no Updated-driven refresh.
         private void Policies(bool fix)
         {
-            List<Entity> holders = PruneBuffers<Policy>(m_PolicyQuery, ("policy", "removed"), p => p.m_Policy, fix);
-            holders.RemoveAll(h => m_EntityManager.HasComponent<Game.City.City>(h) || m_EntityManager.HasComponent<Updated>(h));
-            Tag<Updated>(holders);
+            List<Entity> holders = PruneBuffers<Policy>(m_PolicyQuery, (kPolicy, "removed"), p => p.m_Policy, _ => fix);
+            holders.RemoveAll(h => m_EntityManager.HasComponent<Game.City.City>(h));
+            toUpdate.AddRange(holders);
         }
 
         /// <summary>
         /// Placeholders that neither the PrefabRef scan nor this one reached. A
-        /// placeholder survives loading only if something referenced it, so these are
+        /// placeholder reaches the next save only if something references it, so these are
         /// held by data this mod does not know (another mod's components, or an
         /// unhandled vanilla field). Content prefabs ("Mod:&lt;id&gt;") are reached
         /// through the placeholders that require them, never directly.
         /// </summary>
         public List<Entity> Unhandled()
         {
-            // Placeholders keep their serialized prefab-to-prefab links, and the game
-            // follows them on save (SecondaryPrefabReferencesSystem): a building's zone,
-            // a service object's service, a lane's pathfind prefab, a line's notification,
-            // and the content prefab of the mod. Everything reachable that way from a
-            // placeholder we know about is accounted for.
-            var known = new HashSet<Entity>();
-            var pending = new List<Entity>();
-            foreach (KeyValuePair<Entity, bool> verdict in m_Verdicts)
-            {
-                if (verdict.Value && known.Add(verdict.Key))
-                    pending.Add(verdict.Key);
-            }
+            // Everything reachable through LinkedPrefabs from a placeholder we know
+            // about is accounted for.
+            List<Entity> pending = m_Verdicts.MissingPrefabs();
+            var known = new HashSet<Entity>(pending);
             while (pending.Count > 0)
             {
                 Entity prefab = pending[pending.Count - 1];
@@ -268,6 +239,11 @@ namespace CrashRepair
             return unhandled;
         }
 
+        /// <summary>
+        /// The serialized prefab-to-prefab links a placeholder keeps and the game follows
+        /// on save (SecondaryPrefabReferencesSystem): a building's zone, a service object's
+        /// service, the pathfind prefab of a lane or a line, and the content prefab of the mod.
+        /// </summary>
         private IEnumerable<Entity> LinkedPrefabs(Entity prefab)
         {
             if (m_EntityManager.TryGetComponent(prefab, out ModPrerequisiteData mod))
@@ -288,54 +264,50 @@ namespace CrashRepair
 
         private void Guarded(string kind, System.Action scan)
         {
-            try
-            {
-                scan();
-            }
-            catch (System.Exception ex)
-            {
-                Mod.log.Error($"Secondary reference scan '{kind}' failed: {ex}");
+            if (!Guard.Run($"Secondary reference scan '{kind}'", scan))
                 failedKinds.Add(kind);
-            }
         }
 
-        private bool IsMissing(Entity prefab)
+        private bool IsMissing(Entity prefab) => m_Verdicts.IsMissing(prefab);
+
+        /// <summary>Records a reference: repaired with <paramref name="fixedAction"/> when <paramref name="fix"/>, else pending.</summary>
+        private void Add(string kind, Entity holder, Entity prefab, bool fix, string fixedAction)
         {
-            if (prefab == Entity.Null)
-                return false;
-            if (!m_Verdicts.TryGetValue(prefab, out bool missing))
+            rows.Add(new Row
             {
-                missing = MissingPrefabDetector.IsMissing(m_EntityManager, m_PrefabSystem, prefab);
-                m_Verdicts[prefab] = missing;
-            }
-            return missing;
+                m_Kind = kind, m_Holder = holder, m_Prefab = prefab,
+                m_Action = fix ? fixedAction : kFound,
+                m_Outcome = fix ? Outcome.Repaired : Outcome.Pending
+            });
         }
 
-        private void Add(string kind, Entity holder, Entity prefab, string action)
+        private void AddNotFixable(string kind, Entity prefab)
         {
-            rows.Add(new Row { m_Kind = kind, m_Holder = holder, m_Prefab = prefab, m_Action = action });
+            rows.Add(new Row { m_Kind = kind, m_Prefab = prefab, m_Action = kNotFixable, m_Outcome = Outcome.NotFixable });
         }
 
         /// <summary>
-        /// Drops every element whose prefab is missing from each holder's buffer.
-        /// <paramref name="label"/> is the row kind and the action word used when
-        /// fixing. Returns the holders that lost an element.
+        /// Reports every buffer element whose prefab is missing and removes it from the
+        /// holders for which <paramref name="fixHolder"/> is true. <paramref name="label"/>
+        /// is the row kind and the action word used when fixing; <paramref name="prefabOf"/>
+        /// reads the prefab of an element. Returns the holders that lost an element.
         /// </summary>
         private List<Entity> PruneBuffers<T>(EntityQuery holders, (string kind, string fixWord) label,
-            System.Func<T, Entity> prefabOf, bool fix) where T : unmanaged, IBufferElementData
+            System.Func<T, Entity> prefabOf, System.Func<Entity, bool> fixHolder) where T : unmanaged, IBufferElementData
         {
             var changed = new List<Entity>();
             using var entities = holders.ToEntityArray(Allocator.Temp);
             foreach (Entity holder in entities)
             {
                 DynamicBuffer<T> buffer = m_EntityManager.GetBuffer<T>(holder);
+                bool fix = fixHolder(holder);
                 bool any = false;
                 for (int i = buffer.Length - 1; i >= 0; i--)
                 {
                     Entity prefab = prefabOf(buffer[i]);
                     if (!IsMissing(prefab))
                         continue;
-                    Add(label.kind, holder, prefab, fix ? label.fixWord : kFound);
+                    Add(label.kind, holder, prefab, fix, label.fixWord);
                     if (!fix)
                         continue;
                     buffer.RemoveAt(i);
@@ -356,7 +328,7 @@ namespace CrashRepair
             {
                 if (!IsMissing(list[i]))
                     continue;
-                Add("map requirement", Entity.Null, list[i], fix ? "removed" : kFound);
+                Add(kMapRequirement, Entity.Null, list[i], fix, "removed");
                 if (fix)
                     list.RemoveAt(i);
             }
@@ -373,6 +345,7 @@ namespace CrashRepair
                 for (int i = buffer.Length - 1; i >= 0; i--)
                 {
                     VehicleModel model = buffer[i];
+                    // Bitwise on purpose: both fields must be checked and reported.
                     bool changed = ClearIfMissing(holder, ref model.m_PrimaryPrefab, fix)
                         | ClearIfMissing(holder, ref model.m_SecondaryPrefab, fix);
                     if (!changed || !fix)
@@ -389,7 +362,7 @@ namespace CrashRepair
         {
             if (!IsMissing(field))
                 return false;
-            Add("transit line vehicle", holder, field, fix ? "cleared" : kFound);
+            Add(kTransitVehicle, holder, field, fix, "set to random");
             field = Entity.Null;
             return true;
         }
@@ -397,6 +370,7 @@ namespace CrashRepair
         // A null brand makes NameSystem print "brand is null!", so re-pick one the way
         // CompanyInitializeSystem does: at random from the company prefab's brand list.
         // Signage colours refresh through the same RentersUpdated event the game uses.
+        // Without a live brand to pick, the brand is cleared.
         private void CompanyBrands(bool fix)
         {
             using var companies = m_CompanyQuery.ToEntityArray(Allocator.Temp);
@@ -407,14 +381,14 @@ namespace CrashRepair
                     continue;
                 if (!fix)
                 {
-                    Add("company brand", company, data.m_Brand, kFound);
+                    Add(kCompanyBrand, company, data.m_Brand, false, null);
                     continue;
                 }
                 Entity oldBrand = data.m_Brand;
                 data.m_Brand = PickBrand(company, ref data);
-                Add("company brand", company, oldBrand, data.m_Brand != Entity.Null ? "reassigned" : "cleared");
+                Add(kCompanyBrand, company, oldBrand, true, data.m_Brand != Entity.Null ? "replaced" : "removed");
                 m_EntityManager.SetComponentData(company, data);
-                if (m_EntityManager.TryGetComponent(company, out PropertyRenter renter) && renter.m_Property != Entity.Null)
+                if (m_EntityManager.TryGetComponent(company, out PropertyRenter renter) && m_EntityManager.IsLive(renter.m_Property))
                 {
                     Entity e = m_EntityManager.CreateEntity(m_RentEventArchetype);
                     m_EntityManager.SetComponentData(e, new RentersUpdated(renter.m_Property));
@@ -430,8 +404,7 @@ namespace CrashRepair
             var candidates = new List<Entity>();
             foreach (CompanyBrandElement element in m_EntityManager.GetBuffer<CompanyBrandElement>(prefabRef.m_Prefab, true))
             {
-                if (element.m_Brand != Entity.Null && !IsMissing(element.m_Brand)
-                    && !m_EntityManager.HasComponent<Deleted>(element.m_Brand))
+                if (m_EntityManager.IsLive(element.m_Brand) && !IsMissing(element.m_Brand))
                     candidates.Add(element.m_Brand);
             }
             return candidates.Count == 0 ? Entity.Null : candidates[data.m_RandomSeed.NextInt(candidates.Count)];
@@ -451,7 +424,7 @@ namespace CrashRepair
                 UnderConstruction construction = m_EntityManager.GetComponentData<UnderConstruction>(building);
                 if (construction.m_NewPrefab == Entity.Null || !IsMissing(construction.m_NewPrefab))
                     continue;
-                Add("building level-up", building, construction.m_NewPrefab, fix ? "cancelled" : kFound);
+                Add(kLevelUp, building, construction.m_NewPrefab, fix, "cancelled");
                 if (!fix)
                     continue;
                 m_EntityManager.RemoveComponent<UnderConstruction>(building);
@@ -477,24 +450,23 @@ namespace CrashRepair
             m_ZoneBuiltRequirement.PreDeserialize(default(Context));
         }
 
-        // Only references that are prefabs count (a citizen sender is not one), like
-        // FixChirpJob. Deleted chirps are handled by ChirpLinkSystem's own query.
+        // Deleted chirps are handled by ChirpLinkSystem's own query.
         private void Chirps(bool fix)
         {
             using var chirps = m_ChirpQuery.ToEntityArray(Allocator.Temp);
-            var toDelete = new List<Entity>();
             foreach (Entity chirp in chirps)
             {
                 Entity broken = BrokenChirpReference(chirp);
                 if (broken == Entity.Null)
                     continue;
-                Add("chirp", chirp, broken, fix ? "deleted" : kFound);
+                Add(kChirp, chirp, broken, fix, "removed");
                 if (fix)
                     toDelete.Add(chirp);
             }
-            Tag<Deleted>(toDelete);
         }
 
+        // Only references that are prefabs count (a citizen sender is not one), like
+        // FixChirpJob.
         private Entity BrokenChirpReference(Entity chirp)
         {
             Entity sender = m_EntityManager.GetComponentData<Game.Triggers.Chirp>(chirp).m_Sender;
@@ -514,13 +486,12 @@ namespace CrashRepair
         // Trees painted on a road (the only SubReplacement type). With the prefab gone,
         // SecondaryObjectSystem keeps re-spawning broken trees on every edge update.
         // Removing the entry restores the road's default trees; Updated on the edge
-        // makes them regrow at once, exactly what the tree tool does.
-        private void SubReplacements(bool fix)
+        // makes them regrow at once, exactly what the tree tool does (without it they
+        // regrow the next time the road is rebuilt).
+        private void SubReplacements(System.Func<Entity, bool> fixEdge)
         {
-            List<Entity> edges = PruneBuffers<SubReplacement>(
-                m_SubReplacementQuery, ("street trees", "reset"), r => r.m_Prefab, fix);
-            edges.RemoveAll(edge => m_EntityManager.HasComponent<Updated>(edge));
-            Tag<Updated>(edges);
+            toUpdate.AddRange(PruneBuffers<SubReplacement>(
+                m_SubReplacementQuery, (kStreetTrees, "reset"), r => r.m_Prefab, fixEdge));
         }
 
         // TransportUsageTrackSystem sums cargo and passengers per building prefab
@@ -538,7 +509,7 @@ namespace CrashRepair
             {
                 if (!IsMissing(key))
                     continue;
-                Add("transport usage statistic", Entity.Null, key, fix ? "removed" : kFound);
+                Add(kTransportUsage, Entity.Null, key, fix, "removed");
                 if (fix)
                     usage.Remove(key);
             }
@@ -548,8 +519,9 @@ namespace CrashRepair
         // default at load, but its weather check (AreEffectsInvalid) only catches
         // Entity.Null: a weather effect whose prefab is gone stays in ClimateSystem's
         // current/next lists, throws in ApplyWeatherEffects at load and, until the
-        // simulation happens to replace the weather, is marked into every save. The lists are private; the boxed
-        // NativeList copies share the native buffer, so clearing them in place works.
+        // simulation happens to replace the weather, is marked into every save. The
+        // lists are private; the boxed NativeList copies share the native buffer, so
+        // clearing them in place works.
         private void WeatherEffects(bool fix)
         {
             if (kCurrentEffectsField == null || kNextEffectsField == null)
@@ -590,7 +562,7 @@ namespace CrashRepair
             {
                 if (!IsMissing(effects[i]))
                     continue;
-                Add("weather effect", Entity.Null, effects[i], fix ? "reset" : kFound);
+                Add(kWeatherEffect, Entity.Null, effects[i], fix, "reset");
                 broken = true;
             }
             return broken;
@@ -599,19 +571,11 @@ namespace CrashRepair
         private void SystemReferences()
         {
             if (IsMissing(m_CityConfiguration.defaultTheme))
-                Add("city theme", Entity.Null, m_CityConfiguration.defaultTheme, kNotFixable);
+                AddNotFixable("city theme", m_CityConfiguration.defaultTheme);
             else if (IsMissing(m_CityConfiguration.loadedDefaultTheme))
-                Add("city theme", Entity.Null, m_CityConfiguration.loadedDefaultTheme, kNotFixable);
+                AddNotFixable("city theme", m_CityConfiguration.loadedDefaultTheme);
             if (IsMissing(m_Climate.currentClimate))
-                Add("climate", Entity.Null, m_Climate.currentClimate, kNotFixable);
-        }
-
-        private void Tag<T>(List<Entity> entities) where T : unmanaged, IComponentData
-        {
-            if (entities.Count == 0)
-                return;
-            using var array = new NativeArray<Entity>(entities.ToArray(), Allocator.Temp);
-            m_EntityManager.AddComponent<T>(array);
+                AddNotFixable("climate", m_Climate.currentClimate);
         }
     }
 }
