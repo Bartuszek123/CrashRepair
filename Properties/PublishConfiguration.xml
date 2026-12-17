@@ -55,6 +55,7 @@ If your city still crashes after the repair, or the mod could not repair somethi
 	<!--Thumbnail-->
 	<Thumbnail Value="Properties/Thumbnail.png" />
 	<!--Screenshot, can be set multiple times-->
+	<Screenshot Value="Properties/image2.png" />
 	<Screenshot Value="Properties/image1.png" />
 	<!--Tag, can be set multiple times-->
 	<Tag Value="Code Mod" />
@@ -70,10 +71,10 @@ If your city still crashes after the repair, or the mod could not repair somethi
 	<ChangeLog>
 v1.4.0
 - Every repair now has its own toggle in the "Repair options" tab (all on by default). The "Advanced cleanup" toggle is gone. If you use the automatic repair, it now does everything that is ticked, so untick what you don't want.
-- New: removes buildings whose asset has no working zone (asset bug or a disabled zone mod). They can crash the game. You also get a report to send to the asset's author. Signature buildings are only reported. (Thanks to chaosfun)
-- New: removes objects that got mixed up in the save and point at the wrong kind of asset (like a fence that thinks it is a menu category). They can crash the game when you bulldoze a road next to them. (Thanks to Biffa)
+- New fix: removes buildings whose asset has no working zone (asset bug or a disabled zone mod). They can crash the game. You also get a report to send to the asset's author. Signature buildings are only reported. (Thanks to chaosfun)
+- New fix: removes objects that got mixed up in the save and point at the wrong kind of asset (like a fence that thinks it is a menu category). They can crash the game when you bulldoze a road next to them. (Thanks to Biffa)
 - Broken objects and broken roads are now one option, "Remove broken objects and roads". Removing only one of the two could crash the game.
-- The scan result is easier to read. One line at the top tells you what to do, and every line starts with a label like [SEVERE] (can crash the game), [WARNING] or [FIXED].
+- The scan result is now easier to read. One line at the top tells you what to do, and every line starts with a label like [SEVERE] (can crash the game), [WARNING] or [FIXED].
 	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme"-->
 	<ExternalLink Type="kofi" Url="https://ko-fi.com/bartuszek" />
