@@ -27,6 +27,8 @@ By now it is a whole collection of save fixes:
 
 Each fix has its own toggle in the **"Repair options"** tab. The details are on GitHub (link on this page).
 
+This mod is Harmony-free. It only works when a city loads and when you press the button, so it costs you nothing while you play.
+
 # How to fix your save
 
 1. Load the affected city. The mod scans it automatically and shows what it found in the mod's options (nothing is deleted yet).
@@ -51,6 +53,8 @@ In the options there is also a **"Repair automatically on load (Crash Prevention
 # Still crashing? Tell me!
 
 If your city still crashes after the repair, or the mod could not repair something, write in the forum thread or message me on the Cities: Skylines Modding Discord, and attach your **Logs/CrashRepair.log** and the game's **Player.log**. Most of these fixes started as somebody's report :)
+
+And if the mod saved your city and you feel like saying thanks, there is a Ko-fi link on this page. Totally optional :)
 	</LongDescription>
 	<!--Thumbnail-->
 	<Thumbnail Value="Properties/Thumbnail.png" />
