@@ -74,16 +74,14 @@ And if the mod saved your city and you feel like saying thanks, there is a **Ko-
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
 	<ChangeLog>
 v1.5.0
-- Fixed: "Repair now" could crash the game when a broken fence or road had also lost the junction at one of its ends. Sorry about that, and thanks for the log!
-- Fixed: roads next to a repaired one could end up with a "dead end" that no vehicle could pass.
-- Fixed: removing a broken road or power line could also remove the point of a building where it was connected.
-- Fixed: decals and surfaces could be removed as missing when a city was opened while Extra Assets Importer was still loading. The mod now asks you to load the city again instead.
-- Fixed: a removed policy from a missing mod stayed in effect in its district, building or line.
-- New: if a city contains something that can crash the game, you now get a message right after loading it, with a button that takes you to the mod's settings. Nothing is removed until you press "Repair now" there. You can turn the message off.
-- Level-ups that would turn a building into a broken one are now reported as something that can crash the game.
-- Missing packs are now listed by name, with the number of objects you would lose and a button that opens links to them.
-- New repair: roads, pipes and power lines that lost the junction at their end get it back while the city loads. The game could crash there before you could press anything. It removes nothing, and you can turn it off.
-- New checks for trains and buildings with damaged data (only reported for now, please send me the log if you see it).
+- New: a message after loading if your city contains something that can crash the game. You can turn it off.
+- New: roads, pipes and power lines that lost the junction at their end are repaired while the city loads.
+- New: missing packs are listed by name, with links to them.
+- Fixed: "Repair now" could crash the game if a broken road or fence had lost a junction. Sorry about that, and thanks for the log!
+- Fixed: "dead ends" on roads next to a repaired one.
+- Fixed: decals and surfaces could be removed if you opened a city while Extra Assets Importer was still loading.
+- Fixed: policies from missing mods stayed in effect after they were removed.
+- Smaller fixes and new checks, the full list is on GitHub.
 	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme"-->
 	<ExternalLink Type="kofi" Url="https://ko-fi.com/bartuszek" />
