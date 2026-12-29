@@ -3,12 +3,20 @@ using Colossal.Logging;
 using Game;
 using Game.Modding;
 using Game.SceneFlow;
+using Game.Serialization;
 
 namespace CrashRepair
 {
     public class Mod : IMod
     {
         public static ILog log = LogManager.GetLogger(nameof(CrashRepair)).SetShowsErrorsInUI(false);
+
+        /// <summary>
+        /// Keeps the Info lines in the log: the game applies its default level (which the player
+        /// or another mod can lower) to every logger, and a log without them does not even
+        /// tell whether a repair ran.
+        /// </summary>
+        internal static void EnsureLogLevel() => log.effectivenessLevel = Level.Info;
 
         public static Setting settings { get; private set; }
 
@@ -17,6 +25,9 @@ namespace CrashRepair
 
         /// <summary>One-line verdict over <see cref="lastScanLines"/>, shown above them.</summary>
         public static string lastScanSummary { get; private set; } = string.Empty;
+
+        /// <summary>The page of links to the packs the last scanned city misses, or null when it misses none.</summary>
+        internal static string missingPacksPage { get; set; }
 
         /// <summary>Publishes the result of a scan (<paramref name="scan"/>) or of a repair to the options UI.</summary>
         internal static void SetStatus(string[] lines, bool scan)
@@ -27,6 +38,7 @@ namespace CrashRepair
 
         public void OnLoad(UpdateSystem updateSystem)
         {
+            EnsureLogLevel();
             log.Info(nameof(OnLoad));
 
             settings = new Setting(this);
@@ -39,9 +51,12 @@ namespace CrashRepair
             // and all PostDeserialize wrappers), so the scan sees the fully loaded
             // world. UpdateAt would land it in the middle band, before those.
             updateSystem.UpdateAfter<LoadScanSystem>(SystemUpdatePhase.Deserialize);
+            // Before the first system that reads the ends of the loaded roads.
+            updateSystem.UpdateBefore<LostJunctionSystem, ConnectedEdgeSystem>(SystemUpdatePhase.Deserialize);
             // PreTool runs inside ToolSystem before PostTool (SubElementDeleteSystem)
             // and the Modification phases: the same frame path a bulldozed object takes.
             updateSystem.UpdateAt<RepairRunSystem>(SystemUpdatePhase.PreTool);
+            updateSystem.UpdateAt<ScanNoticeSystem>(SystemUpdatePhase.UIUpdate);
         }
 
         public void OnDispose()
@@ -50,6 +65,7 @@ namespace CrashRepair
             settings?.UnregisterInOptionsUI();
             settings = null;
             SetStatus(System.Array.Empty<string>(), true);
+            missingPacksPage = null;
         }
     }
 }

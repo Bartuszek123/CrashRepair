@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 using Colossal.Entities;
 using Colossal.PSI.Environment;
 using Game.Prefabs;
@@ -50,37 +52,94 @@ namespace CrashRepair
         /// <summary>The pack's page on Paradox Mods.</summary>
         public static string PageUrl(string modId) => $"https://mods.paradoxplaza.com/mods/{modId}/Windows";
 
-        /// <summary>
-        /// Sorts the packs behind the missing prefabs: <paramref name="disabled"/>
-        /// are still subscribed (their folder is in the mods cache) but not active in
-        /// the playset, and leave exactly the same placeholders as a removed pack;
-        /// <paramref name="trimmed"/> are active (their content prefab is live), so
-        /// the asset itself was dropped from the pack and the save's requirement on
-        /// the pack is legitimate.
-        /// </summary>
-        public void States(out List<string> disabled, out List<string> trimmed)
+        public enum State
         {
-            disabled = new List<string>();
-            trimmed = new List<string>();
-            var seen = new HashSet<string>();
+            /// <summary>Not in the mods cache: unsubscribed, or taken off Paradox Mods.</summary>
+            Gone,
+            /// <summary>In the mods cache but not active in the playset; leaves the same placeholders as a removed pack.</summary>
+            Disabled,
+            /// <summary>
+            /// Active (its content prefab is live), so the asset itself was dropped from the
+            /// pack and the save's requirement on the pack is legitimate.
+            /// </summary>
+            Trimmed
+        }
+
+        /// <summary>One pack with missing assets, and how much of the city uses them.</summary>
+        public sealed class Pack
+        {
+            public string m_Id;
+            public string m_Name;
+            public State m_State;
+            public int m_Assets;
+            public int m_Objects;
+        }
+
+        /// <summary>
+        /// The packs behind the missing prefabs, the ones with the most objects first.
+        /// <paramref name="objectsOf"/> counts the placed objects of a prefab.
+        /// </summary>
+        public List<Pack> MissingPacks(System.Func<Entity, int> objectsOf)
+        {
+            var packs = new Dictionary<string, Pack>();
             HashSet<string> subscribed = null;
             foreach (Entity prefab in m_Verdicts.MissingPrefabs())
             {
                 string id = ModIdOf(prefab, out Entity content);
-                if (id.Length == 0 || !seen.Add(id))
+                if (id.Length == 0)
                     continue;
-                if (m_EntityManager.HasComponent<PrefabData>(content) && m_EntityManager.IsComponentEnabled<PrefabData>(content))
-                    trimmed.Add(id);
-                else if ((subscribed ??= SubscribedIds()).Contains(id))
-                    disabled.Add(id);
+                if (!packs.TryGetValue(id, out Pack pack))
+                {
+                    bool active = m_EntityManager.HasComponent<PrefabData>(content) && m_EntityManager.IsComponentEnabled<PrefabData>(content);
+                    packs[id] = pack = new Pack
+                    {
+                        m_Id = id,
+                        m_Name = NameOf(id),
+                        m_State = active ? State.Trimmed
+                            : (subscribed ??= SubscribedIds()).Contains(id) ? State.Disabled : State.Gone
+                    };
+                }
+                pack.m_Assets++;
+                pack.m_Objects += objectsOf(prefab);
             }
+            return packs.Values.OrderByDescending(p => p.m_Objects).ThenBy(p => p.m_Id).ToList();
         }
+
+        private static Dictionary<string, string> s_Names;
+
+        /// <summary>
+        /// The pack's title from the game's own cache of mod pages, or "mod &lt;id&gt;" when
+        /// the player's cache does not know it. Read once per session, on first need.
+        /// </summary>
+        private static string NameOf(string id)
+        {
+            if (s_Names == null)
+            {
+                s_Names = new Dictionary<string, string>();
+                Guard.Run("Reading the mod names", () =>
+                {
+                    string path = Path.Combine(ModsCache, "pdx_mods_cache.json");
+                    if (!File.Exists(path))
+                        return;
+                    foreach (Match match in kNamePattern.Matches(File.ReadAllText(path)))
+                        s_Names[match.Groups[1].Value] = Regex.Unescape(match.Groups[2].Value).Trim();
+                });
+            }
+            return s_Names.TryGetValue(id, out string name) && name.Length > 0 ? name : "mod " + id;
+        }
+
+        // An item starts with its id and version; only plain string fields come before its displayName.
+        private static readonly Regex kNamePattern = new Regex(
+            @"""id"":""(\d+)"",""version"":""[^""]*""(?:,""\w+"":""(?:[^""\\]|\\.)*"")*?,""displayName"":""((?:[^""\\]|\\.)*)""",
+            RegexOptions.CultureInvariant);
+
+        private static string ModsCache => Path.Combine(EnvPath.kUserDataPath, ".cache", "Mods");
 
         /// <summary>The ids of the packs in the mods cache (folders named "&lt;id&gt;_&lt;version&gt;").</summary>
         private static HashSet<string> SubscribedIds()
         {
             var ids = new HashSet<string>();
-            string root = Path.Combine(EnvPath.kUserDataPath, ".cache", "Mods", "pdx_mods");
+            string root = Path.Combine(ModsCache, "pdx_mods");
             if (!Directory.Exists(root))
                 return ids;
             foreach (string dir in Directory.GetDirectories(root))

@@ -26,7 +26,8 @@ namespace CrashRepair
     /// owners, roads).
     /// Files: this one runs the steps; .Scan sorts the instances and queues the
     /// objects, .Delete tags and cascades, .Net repairs roads,
-    /// .PowerGrid restores power links, .Zoneless handles buildings without a zone
+    /// .PowerGrid restores power links, .Zoneless handles buildings without a zone,
+    /// .Links reports lost junctions, vehicle parts and retyped buildings
     /// (each of these words its own status line), .Report writes the log, the CSVs
     /// and the remaining status lines.
     /// </summary>
@@ -43,6 +44,7 @@ namespace CrashRepair
         private SecondaryReferences m_Secondary;
         private PrefabVerdicts m_Verdicts;
         private PackSources m_Packs;
+        private protected LostJunctionSystem m_LostJunctions;
         private EntityQuery m_PrefabRefQuery;
         private EntityQuery m_BuildingQuery;
         private EntityQuery m_SpawnablePrefabQuery;
@@ -54,7 +56,7 @@ namespace CrashRepair
             m_CityConfigurationSystem = World.GetOrCreateSystemManaged<CityConfigurationSystem>();
             m_Verdicts = new PrefabVerdicts(EntityManager, m_PrefabSystem);
             m_Packs = new PackSources(EntityManager, m_PrefabSystem, m_Verdicts);
-            m_Secondary = new SecondaryReferences(World, m_PrefabSystem, m_CityConfigurationSystem, m_Verdicts);
+            m_Secondary = new SecondaryReferences(this, m_PrefabSystem, m_CityConfigurationSystem, m_Verdicts);
             // Excludes mirror vanilla PrimaryPrefabReferencesSystem: composition,
             // effect-instance and live-path entities are runtime-derived state
             // whose prefab references the game repairs through other channels;
@@ -74,7 +76,9 @@ namespace CrashRepair
             m_SpawnablePrefabQuery = GetEntityQuery(
                 ComponentType.ReadOnly<SpawnableBuildingData>(),
                 ComponentType.ReadOnly<PrefabData>());
+            m_LostJunctions = World.GetOrCreateSystemManaged<LostJunctionSystem>();
             CreatePowerGridQuery();
+            CreateLinkQueries();
         }
 
         /// <summary>
@@ -84,6 +88,7 @@ namespace CrashRepair
         /// </summary>
         protected bool RunRepair(RepairOptions options)
         {
+            Mod.EnsureLogLevel();
             bool finishPending = false;
             if (!Guard.Run("Repair", () => finishPending = RunRepairUnguarded(options)))
             {
@@ -118,7 +123,11 @@ namespace CrashRepair
             public readonly List<Entity> m_BrokenEdges = new List<Entity>();
             public readonly HashSet<Entity> m_BrokenNodes = new HashSet<Entity>();
             public readonly HashSet<Entity> m_Updated = new HashSet<Entity>();
+            /// <summary>Kept junctions that lose their last road; they become orphans if they are rebuilt.</summary>
+            public readonly List<Entity> m_Orphaned = new List<Entity>();
             public NativeList<Entity> m_ToDelete;
+            /// <summary>The city has to be loaded again first (<see cref="OpenedTooEarly"/>).</summary>
+            public bool m_Reload;
             public int m_Scanned;
             public int m_Occupied;
             public int m_ZonelessSignatures;
@@ -161,14 +170,21 @@ namespace CrashRepair
         private bool RunRepairUnguarded(RepairOptions options)
         {
             m_DetailLines = 0;
-            Mod.log.Info($"Run started: {options}, frame={UnityEngine.Time.frameCount}");
+            // Everything a log report needs to be read on its own.
+            Mod.log.Info($"Run started: {options}, frame={UnityEngine.Time.frameCount}, mod {typeof(Mod).Assembly.GetName().Version}, game {Version.current.fullVersion}, city \"{m_CityConfigurationSystem.cityName}\"");
+            Setting settings = Mod.settings;
+            if (settings != null)
+                Mod.log.Info($"Settings: automatic repair {(settings.AutoRepairOnLoad ? "on" : "off")}, warning message {(settings.ShowScanNotice ? "on" : "off")}, road ends while loading {(settings.RestoreJunctions ? "on" : "off")}, enabled repairs: {settings.ToOptions()}");
 
             // Buffers and components are written directly from the main thread;
             // the in-game run happens mid-frame among simulation jobs.
             EntityManager.CompleteAllTrackedJobs();
             m_Verdicts.Clear();
+            string reload = options.isForced ? string.Empty : OpenedTooEarly();
+            if (reload.Length > 0)
+                options = RepairOptions.Scan;
 
-            var run = new RunState(options) { m_ToDelete = new NativeList<Entity>(Allocator.Temp) };
+            var run = new RunState(options) { m_ToDelete = new NativeList<Entity>(Allocator.Temp), m_Reload = reload.Length > 0 };
             try
             {
                 CollectBroken(run);
@@ -180,7 +196,7 @@ namespace CrashRepair
                     status.AddRange(RunStep(step));
                 // Worded last, shown first: what stays broken is only final once every
                 // step has queued its deletions.
-                status.InsertRange(0, ReportObjects(run).Concat(new[] { netLine }));
+                status.InsertRange(0, new[] { reload }.Concat(ReportObjects(run)).Concat(new[] { netLine }));
                 status.Add("More details: " + kReportFolderLabel + "/ and Logs/CrashRepair.log.");
                 Mod.SetStatus(status.Where(s => !string.IsNullOrEmpty(s)).ToArray(), options.isScan);
                 Mod.log.Info($"Status: {Mod.lastScanSummary}");
@@ -212,18 +228,24 @@ namespace CrashRepair
             {
                 // Street trees are reset on the edges this run will really rebuild.
                 m_Secondary.Run(options, e => WillRebuild(e, run));
-                run.m_Updated.UnionWith(m_Secondary.toUpdate);
+                // Only what is new: the rest already has its surroundings.
+                var added = new HashSet<Entity>(m_Secondary.toUpdate.Where(e => !run.m_Updated.Contains(e)));
+                AddSurroundings(added);
+                run.m_Updated.UnionWith(added);
                 foreach (Entity entity in m_Secondary.toDelete)
                     QueueDelete(entity, run);
                 return ReportSecondary(run);
             });
+            // Kept through every later run in this city: the player has to check those places.
+            yield return new Step("Lost junctions", () => new[] { m_LostJunctions.status });
+            yield return new Step("Broken links", () => ReportBrokenLinks(run));
             yield return new Step("Mod list", () => new[] { CleanModList(run) });
             if (options.isScan)
             {
                 // Only valid right after loading: placeholders whose instances a
                 // previous in-game repair deleted linger until the next load.
                 yield return new Step("Leftovers this mod cannot repair", () => new[] { ReportUnhandled() });
-                yield return new Step("Missing packs", ReportPackStates);
+                yield return new Step("Missing packs", () => ReportPacks(run));
             }
         }
 

@@ -14,7 +14,8 @@ namespace CrashRepair
     public abstract partial class RepairSystemBase
     {
         // Node archetype tags ApplyNetSystem syncs when a node changes prefab
-        // (ApplyNetSystem.cs:394-414 in the 1.7 decompile).
+        // (ApplyNetSystem.cs:394-414 in the 1.7 decompile). LocalConnect is not in the archetype
+        // and has its own rule (EntityChecks.SyncLocalConnect).
         private static readonly ComponentType[] kNodeTags =
         {
             ComponentType.ReadWrite<Road>(),
@@ -28,7 +29,6 @@ namespace CrashRepair
             ComponentType.ReadWrite<Orphan>(),
             ComponentType.ReadWrite<Native>(),
             ComponentType.ReadWrite<Standalone>(),
-            ComponentType.ReadWrite<LocalConnect>(),
             ComponentType.ReadWrite<Game.Tools.EditorContainer>(),
         };
 
@@ -68,7 +68,8 @@ namespace CrashRepair
         /// <summary>
         /// Road network the way the bulldozer does it (ApplyNetSystem): a broken
         /// edge is deleted and its end nodes plus their remaining edges are updated;
-        /// a node is deleted only once no live edge connects to it. Net.ReferencesSystem
+        /// a node is deleted only once no live edge connects to it, and not when it is part
+        /// of a building that stays (<see cref="IsKeptForOwner"/>). Net.ReferencesSystem
         /// cleans a deleted edge out of its nodes, but nothing cleans a deleted node
         /// out of its edges, so destroying a junction that healthy roads still use
         /// leaves dangling Edge.m_Start/m_End and crashes the game. A broken node
@@ -90,8 +91,16 @@ namespace CrashRepair
 
             var touchedNodes = new HashSet<Entity>(brokenNodes);
             int containers = 0;
+            int lost = 0;
             foreach (Entity edge in brokenEdges)
             {
+                // Deleting it would crash the game (Net.ReferencesSystem); it stays broken.
+                if (HasLostNode(edge) || !EntityManager.HasBuffer<ConnectedNode>(edge))
+                {
+                    lost++;
+                    Mod.log.Error($"Broken segment {edge.Index} ({PrefabOf(edge)}) has lost a junction and cannot be deleted safely, kept");
+                    continue;
+                }
                 QueueDelete(edge, run);
                 bool container = EntityManager.HasComponent<Game.Tools.EditorContainer>(edge);
                 if (container)
@@ -99,11 +108,14 @@ namespace CrashRepair
                 Edge ends = EntityManager.GetComponentData<Edge>(edge);
                 touchedNodes.Add(ends.m_Start);
                 touchedNodes.Add(ends.m_End);
+                // Paths and driveways that met this road between its ends now end in the open.
+                foreach (ConnectedNode attached in EntityManager.GetBuffer<ConnectedNode>(edge, true))
+                    AddAttached(attached.m_Node, run.m_Updated);
                 Detail($"{(container ? "Container" : "Segment")} {edge.Index} ({PrefabOf(edge)}) deleted, nodes {ends.m_Start.Index} and {ends.m_End.Index}");
             }
             int reconnected = ReconnectBuildings(deleteSet);
 
-            int reassigned = 0, orphans = 0;
+            int reassigned = 0, orphans = 0, owned = 0;
             var stuck = new List<Entity>();
             foreach (Entity node in touchedNodes)
             {
@@ -112,6 +124,14 @@ namespace CrashRepair
                 Entity donor = BestLiveEdge(node, deleteSet, run.m_Updated, out bool fits);
                 if (donor == Entity.Null)
                 {
+                    if (!brokenNodes.Contains(node) && IsKeptForOwner(node, deleteSet))
+                    {
+                        run.m_Orphaned.Add(node);
+                        run.m_Updated.Add(node);
+                        owned++;
+                        Detail($"Junction {node.Index} has no remaining road but is part of a building, kept");
+                        continue;
+                    }
                     QueueDelete(node, run);
                     orphans++;
                     Detail($"Junction {node.Index} has no remaining road, deleted");
@@ -142,12 +162,15 @@ namespace CrashRepair
                 Mod.log.Error($"{stuck.Count} broken junctions are still used by live roads, none of a road type the junction can take; they stay broken, and nothing is rebuilt in this run: {string.Join(", ", stuck.Select(n => $"{n.Index} ({PrefabOf(n)})"))}");
 
             var parts = new List<string>();
-            if (brokenEdges.Count > containers)
-                parts.Add($"{brokenEdges.Count - containers} road segments removed");
+            int segments = brokenEdges.Count - containers - lost;
+            if (segments > 0)
+                parts.Add($"{segments} road segments removed");
             if (containers > 0)
                 parts.Add($"{containers} broken fence or marking lines removed");
             if (orphans > 0)
                 parts.Add($"{orphans} leftover road ends removed");
+            if (owned > 0)
+                parts.Add($"{owned} connection points of buildings kept");
             if (reassigned > 0)
                 parts.Add($"{reassigned} junctions kept for the other roads that use them");
             if (reconnected > 0)
@@ -155,8 +178,32 @@ namespace CrashRepair
             string message = "Roads: " + (parts.Count > 0 ? string.Join(", ", parts) + "." : "nothing removed.");
             if (stuck.Count > 0)
                 message += $" {stuck.Count} broken junctions are still used by other roads and could not be fixed, so they stay. The roads around the removed ones keep their old look for now (see log).";
+            if (lost > 0)
+                message += $" {lost} broken road segments have lost a junction and cannot be removed safely, so they stay.";
             Mod.log.Warn(message);
-            return stuck.Count > 0 ? StatusLabel.Severe(message) : StatusLabel.Fixed(message);
+            return stuck.Count + lost > 0 ? StatusLabel.Severe(message) : StatusLabel.Fixed(message);
+        }
+
+        /// <summary>
+        /// GenerateNodesSystem.CanDelete: a junction owned by a building or object that stays,
+        /// such as the point where a power line meets a plant, outlives the last road there,
+        /// unless that road belonged to the same owner.
+        /// </summary>
+        private bool IsKeptForOwner(Entity node, HashSet<Entity> deleteSet)
+        {
+            if (!EntityManager.TryGetComponent(node, out Owner owner) || deleteSet.Contains(owner.m_Owner) || !EntityManager.IsLive(owner.m_Owner))
+                return false;
+            if (EntityManager.TryGetBuffer(node, true, out DynamicBuffer<ConnectedEdge> edges))
+            {
+                foreach (ConnectedEdge connected in edges)
+                {
+                    Entity edge = connected.m_Edge;
+                    if (deleteSet.Contains(edge) && EntityManager.TryGetComponent(edge, out Edge ends) && (ends.m_Start == node || ends.m_End == node)
+                        && EntityManager.TryGetComponent(edge, out Owner edgeOwner) && edgeOwner.m_Owner == owner.m_Owner)
+                        return false;
+                }
+            }
+            return true;
         }
 
         /// <summary>
@@ -184,6 +231,7 @@ namespace CrashRepair
                         EntityManager.RemoveComponent(node, tag);
                 }
             }
+            EntityManager.SyncLocalConnect(node, prefab);
             // After the tag sync, which may have just added the container component
             // (empty, so its contained prefab must come from the donor).
             if (EntityManager.HasComponent<Game.Tools.EditorContainer>(node)
@@ -231,8 +279,9 @@ namespace CrashRepair
         /// when none remains. An edge whose prefab carries every kind of data the node
         /// needs (NetGeometryData for a node with geometry) wins over one that does not;
         /// <paramref name="fits"/> tells whether the winner does, so a node is never
-        /// retyped to the wrong kind of prefab. Every live end edge is added to
-        /// <paramref name="updated"/> so its geometry at the node rebuilds.
+        /// retyped to the wrong kind of prefab. Every live edge at the node is added to
+        /// <paramref name="updated"/>, also one that passes through: it owns the lanes that
+        /// lead from it to the roads ending here.
         /// </summary>
         private Entity BestLiveEdge(Entity node, HashSet<Entity> deleteSet, HashSet<Entity> updated, out bool fits)
         {
@@ -247,10 +296,11 @@ namespace CrashRepair
             {
                 Entity edge = connected.m_Edge;
                 if (deleteSet.Contains(edge) || !EntityManager.IsLive(edge)
-                    || !EntityManager.TryGetComponent(edge, out Edge ends)
-                    || (ends.m_Start != node && ends.m_End != node))
+                    || !EntityManager.TryGetComponent(edge, out Edge ends))
                     continue;
                 updated.Add(edge);
+                if (ends.m_Start != node && ends.m_End != node)
+                    continue;
                 float priority = float.NegativeInfinity;
                 bool edgeFits = false;
                 if (EntityManager.TryGetComponent(edge, out PrefabRef prefabRef))

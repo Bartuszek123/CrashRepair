@@ -37,11 +37,21 @@ namespace CrashRepair
         {
         }
 
-        private RepairOptions(RepairOption enabled, bool scanOnly)
+        private RepairOptions(RepairOption enabled, bool scanOnly, bool force = false)
         {
             m_Enabled = enabled;
             m_ScanOnly = scanOnly;
+            isForced = force;
         }
+
+        /// <summary>
+        /// The same repairs, also in a city that was opened before every asset was there: the
+        /// player was told that loading it again would bring those objects back.
+        /// </summary>
+        public RepairOptions Forced() => new RepairOptions(m_Enabled, m_ScanOnly, true);
+
+        /// <summary>See <see cref="Forced"/>.</summary>
+        public bool isForced { get; }
 
         /// <summary>Report only (the load-time scan).</summary>
         public static readonly RepairOptions Scan = new RepairOptions(RepairOption.None, true);
@@ -57,6 +67,6 @@ namespace CrashRepair
 
         public bool Has(RepairOption option) => (m_Enabled & option) == option;
 
-        public override string ToString() => isScan ? "Scan" : $"Repair({m_Enabled})";
+        public override string ToString() => isScan ? "Scan" : $"Repair({m_Enabled}{(isForced ? ", forced" : string.Empty)})";
     }
 }

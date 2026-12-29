@@ -1,5 +1,39 @@
 # ChangeLog
 
+## v1.5.0
+- Fixed a crash caused by this mod: "Repair now" removed broken fences and roads that had lost the
+  junction at one end, and the game crashes when such a segment is deleted. Present since v1.0.
+- Fixed: roads next to a repaired one could end up with a "dead end" that no vehicle could pass,
+  and paths or driveways that met a removed road between its ends were not rebuilt.
+- Fixed: removing a broken road or power line could also remove the point of a building where it
+  was connected.
+- Fixed: a removed policy from a missing mod stayed in effect in its district, building or line.
+- Nothing is removed any more from a city opened while Extra Assets Importer (or another mod) was
+  still adding its assets in the main menu. They only looked missing. A message
+  offers the way back to the main menu, or, with Asset Migration Utility, to wait until most of
+  them are back. It also appears with the automatic repair on. "Repair now" asks before it removes
+  anything from such a city.
+- After loading a city, a message appears if the scan found something that can crash the game
+  (a [SEVERE] line). Its "Open settings" button leads to the mod's options page, where the
+  details and the Repair now button are. Nothing is removed by the message itself, and the city
+  is paused while it is shown. It is not shown when the automatic repair is on. "Warn me when a
+  city can crash" turns both messages off.
+- Logs/CrashRepair.log always has the full details, also when the game runs with a lower log level.
+- A pending level-up into a missing building is now reported as [SEVERE]: once finished it puts a
+  broken building into the city. Level-ups into a building without a zone are cancelled too.
+- The CSV reports are rewritten on every scan, also when nothing is found, so they never show an
+  earlier city.
+- Missing packs are listed by name with the number of objects a repair would remove. "Show missing
+  packs" opens a page with links to them on Paradox Mods.
+- Roads, pipes and power lines that lost the junction at their end get one again. This happens
+  while the city loads, because the game can crash there before anything else could be done. It
+  removes nothing, runs with the automatic repair off too, and has its own switch: "Repair road
+  ends while loading". Damaged power and water connections are completed at the same time.
+- New check, report only: trains and trucks that lost a part, and buildings simulated as zoned
+  although their asset no longer is.
+- Street trees replaced by something that is not a tree or object are now found too.
+- Every run logs the mod and game version, the city and the settings.
+
 ## v1.4.0
 - Every repair has its own toggle under "Repair options", with a short description, plus
   an "Enable all (recommended)" button. All are on by default. This replaces the split into

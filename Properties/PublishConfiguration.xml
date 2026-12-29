@@ -31,7 +31,7 @@ This mod is **Harmony-free**. It only works when a city loads and when you press
 
 # How to fix your save
 
-1. Load the affected city. The mod scans it automatically and shows what it found in the mod's options (nothing is deleted yet).
+1. Load the affected city. The mod scans it automatically and shows what it found in the mod's options (nothing is deleted yet). If something can crash the game, a message pops up and takes you there.
 2. Press the **"Repair now"** button (also in the mod's options) and confirm.
 3. Save the city **under a new name** and keep the original file as a backup.
 
@@ -42,7 +42,7 @@ That's it! My city that kept crashing within an hour ran for hours afterwards wi
 - What the repair removes does not come back if you subscribe to the mod again later. That is what the backup is for.
 - A pack that is only **temporarily disabled** in your playset counts as missing, so its content is removed too. Enable it first if you want to keep it.
 - Your savegame file on disk is not touched until you save.
-- **This mod is not a miracle fix.** It can't fix every crash, and it will **not** fix saves that crash while loading.
+- **This mod is not a miracle fix.** It can't fix every crash, and it will **not** fix saves that crash while loading (except for roads that lost a junction).
 
 # Keep it clean automatically
 
@@ -54,7 +54,7 @@ In the options there is also a **"Repair automatically on load (Crash Prevention
 
 If your city still crashes after the repair, or the mod could not repair something, write in the forum thread or message me on the Cities: Skylines Modding Discord, and attach your **Logs/CrashRepair.log** and the game's **Player.log**. Most of these fixes started as somebody's report :)
 
-And if the mod saved your city and you feel like saying thanks, there is a Ko-fi link on this page. Totally optional :)
+And if the mod saved your city and you feel like saying thanks, there is a **Ko-fi** link on this page. Totally optional :)
 	</LongDescription>
 	<!--Thumbnail-->
 	<Thumbnail Value="Properties/Thumbnail.png" />
@@ -66,19 +66,24 @@ And if the mod saved your city and you feel like saying thanks, there is a Ko-fi
 	<!--Link to the forum post where the mod can be discussed-->
 	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/crash-repair-mod.1939342/" />
 	<!--Version of the mod-->
-	<ModVersion Value="1.4.0" />
+	<ModVersion Value="1.5.0" />
 	<!--Recommended version of the base game to use the mod-->
 	<GameVersion Value="1.7.*" />
 	<!--Dependency for the mod, can be set multiple times-->
 	<Dependency Id="" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
 	<ChangeLog>
-v1.4.0
-- Every repair now has its own toggle in the "Repair options" tab (all on by default). The "Advanced cleanup" toggle is gone. If you use the automatic repair, it now does everything that is ticked, so untick what you don't want.
-- New fix: removes buildings whose asset has no working zone (asset bug or a disabled zone mod). They can crash the game. You also get a report to send to the asset's author. Signature buildings are only reported. (Thanks to chaosfun)
-- New fix: removes objects that got mixed up in the save and point at the wrong kind of asset (like a fence that thinks it is a menu category). They can crash the game when you bulldoze a road next to them. (Thanks to Biffa)
-- Broken objects and broken roads are now one option, "Remove broken objects and roads". Removing only one of the two could crash the game.
-- The scan result is now easier to read. One line at the top tells you what to do, and every line starts with a label like [SEVERE] (can crash the game), [WARNING] or [FIXED].
+v1.5.0
+- Fixed: "Repair now" could crash the game when a broken fence or road had also lost the junction at one of its ends. Sorry about that, and thanks for the log!
+- Fixed: roads next to a repaired one could end up with a "dead end" that no vehicle could pass.
+- Fixed: removing a broken road or power line could also remove the point of a building where it was connected.
+- Fixed: decals and surfaces could be removed as missing when a city was opened while Extra Assets Importer was still loading. The mod now asks you to load the city again instead.
+- Fixed: a removed policy from a missing mod stayed in effect in its district, building or line.
+- New: if a city contains something that can crash the game, you now get a message right after loading it, with a button that takes you to the mod's settings. Nothing is removed until you press "Repair now" there. You can turn the message off.
+- Level-ups that would turn a building into a broken one are now reported as something that can crash the game.
+- Missing packs are now listed by name, with the number of objects you would lose and a button that opens links to them.
+- New repair: roads, pipes and power lines that lost the junction at their end get it back while the city loads. The game could crash there before you could press anything. It removes nothing, and you can turn it off.
+- New checks for trains and buildings with damaged data (only reported for now, please send me the log if you see it).
 	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme"-->
 	<ExternalLink Type="kofi" Url="https://ko-fi.com/bartuszek" />

@@ -4,6 +4,7 @@ using System.Linq;
 using Colossal.Entities;
 using Game.Common;
 using Game.Net;
+using Game.Prefabs;
 using Game.Routes;
 using Game.Vehicles;
 using Unity.Collections;
@@ -26,6 +27,10 @@ namespace CrashRepair
         {
             HashSet<Entity> updated = run.m_Updated;
             updated.RemoveWhere(e => run.m_DeleteSet.Contains(e) || EntityManager.HasComponent<Updated>(e));
+            // SubElementDeleteSystem decides about the junctions of a deleted building: one that a
+            // public road still uses loses its owner, but only when it is not Updated yet.
+            updated.RemoveWhere(e => EntityManager.HasComponent<Node>(e)
+                && EntityManager.TryGetComponent(e, out Owner owner) && run.m_DeleteSet.Contains(owner.m_Owner));
             if (run.m_RebuildsBlocked && updated.Count > 0)
             {
                 Mod.log.Warn($"{updated.Count} roads, lane owners and other entities were not marked for rebuilding because something broken stays in the save; they keep their current state until edited");
@@ -38,6 +43,20 @@ namespace CrashRepair
                 using var array = new NativeArray<Entity>(updated.ToArray(), Allocator.Temp);
                 EntityManager.AddComponent<Updated>(array);
             }
+            // As GenerateNodesSystem.cs:1433. Never without Updated: only the rebuild fills in
+            // Orphan.m_Composition, which HumanMoveSystem.cs:78 reads unchecked.
+            foreach (Entity node in run.m_Orphaned)
+            {
+                if (updated.Contains(node) && EntityManager.HasComponent<NetGeometryData>(EntityManager.GetComponentData<PrefabRef>(node).m_Prefab))
+                    EntityManager.AddComponent<Orphan>(node);
+            }
+            if (!run.m_RebuildsBlocked)
+            {
+                // A lane that is rebuilt or deleted is read again anyway.
+                using var lanes = new NativeArray<Entity>(m_Secondary.toRefresh.Where(l => EntityManager.IsLive(l)
+                    && !run.m_DeleteSet.Contains(l) && !EntityManager.HasComponent<Updated>(l)).ToArray(), Allocator.Temp);
+                EntityManager.AddComponent<PathfindUpdated>(lanes);
+            }
             if (run.m_ToDelete.Length > 0)
             {
                 // An Updated left from earlier in the frame would still pull a deleted node
@@ -45,6 +64,57 @@ namespace CrashRepair
                 // reads NetGeometryData from its prefab unchecked.
                 EntityManager.RemoveComponent<Updated>(run.m_ToDelete.AsArray());
                 EntityManager.AddComponent<Deleted>(run.m_ToDelete.AsArray());
+            }
+        }
+
+        /// <summary>
+        /// Adds what has to be rebuilt along with the roads in <paramref name="updated"/>: both
+        /// their junctions, and the roads and paths attached along them (<see cref="AddAttached"/>),
+        /// the reach of a road edit in GenerateNodesSystem.AddConnectedNodes. A rebuilt road gets
+        /// new lane ends, and LaneReferencesSystem ties them to the next road only at an Updated
+        /// junction; without it the lanes stop there, a "dead end" that no vehicle can pass.
+        /// Call it once per set: every call reaches one road further.
+        /// </summary>
+        protected void AddSurroundings(HashSet<Entity> updated)
+        {
+            foreach (Entity road in updated.ToArray())
+            {
+                AddJunctions(road, updated);
+                if (!EntityManager.TryGetBuffer(road, true, out DynamicBuffer<ConnectedNode> attached))
+                    continue;
+                foreach (ConnectedNode node in attached)
+                    AddAttached(node.m_Node, updated);
+            }
+        }
+
+        private void AddJunctions(Entity road, HashSet<Entity> updated)
+        {
+            if (!EntityManager.TryGetComponent(road, out Edge ends))
+                return;
+            if (EntityManager.IsLive(ends.m_Start))
+                updated.Add(ends.m_Start);
+            if (EntityManager.IsLive(ends.m_End))
+                updated.Add(ends.m_End);
+        }
+
+        /// <summary>
+        /// Adds a junction attached along a road (a side path or driveway that meets it between
+        /// its two ends), the roads that end there and their other junctions.
+        /// </summary>
+        private void AddAttached(Entity junction, HashSet<Entity> updated)
+        {
+            if (!EntityManager.IsLive(junction) || !EntityManager.TryGetBuffer(junction, true, out DynamicBuffer<ConnectedEdge> edges))
+                return;
+            updated.Add(junction);
+            foreach (ConnectedEdge connected in edges)
+            {
+                Entity edge = connected.m_Edge;
+                if (!EntityManager.IsLive(edge) || !EntityManager.TryGetComponent(edge, out Edge ends)
+                    || (ends.m_Start != junction && ends.m_End != junction)
+                    || EntityManager.IsLostNode(ends.m_Start) || EntityManager.IsLostNode(ends.m_End))
+                    continue;
+                updated.Add(edge);
+                AddJunctions(edge, updated);
             }
         }
 

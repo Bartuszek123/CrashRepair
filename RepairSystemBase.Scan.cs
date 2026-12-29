@@ -64,6 +64,9 @@ namespace CrashRepair
             // that decides what may still be deleted and rebuilt.
             string netLine = remove ? DeleteNet(run) : ReportNet(run);
             run.m_RebuildsBlocked = remove ? run.m_BrokenNet.Any(e => IsStaying(e, run)) : run.m_Broken.Count > 0;
+            // Roads whose junction was restored while loading still need their lanes built.
+            if (!run.m_Options.isScan && !run.m_RebuildsBlocked)
+                run.m_Updated.UnionWith(m_LostJunctions.TakeRebuild());
             foreach (Entity entity in run.m_BrokenObjects)
             {
                 if (remove && WouldWakeNet(entity, run))
@@ -89,6 +92,7 @@ namespace CrashRepair
             }
             if (run.m_KeptObjects + run.m_ZonelessKept > 0)
                 Mod.log.Warn($"{run.m_KeptObjects} broken objects and {run.m_ZonelessKept} buildings without a zone have their own roads or paths and were kept: deleting them would rebuild roads next to something broken that stays");
+            AddSurroundings(run.m_Updated);
             return netLine;
         }
 

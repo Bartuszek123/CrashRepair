@@ -189,7 +189,7 @@ namespace CrashRepair
         }
 
         private bool IsFlowNode(Entity entity) =>
-            EntityManager.IsLive(entity) && EntityManager.HasBuffer<ConnectedFlowEdge>(entity);
+            EntityManager.IsLive(entity) && EntityManager.HasComponent<ElectricityFlowNode>(entity) && EntityManager.HasBuffer<ConnectedFlowEdge>(entity);
 
         /// <summary>ElectricityGraphUtils.HasAnyFlowEdge on the main thread (either direction).</summary>
         private bool HasFlowEdge(Entity a, Entity b)

@@ -2,6 +2,8 @@
 
 	<PropertyGroup>
 		<Configurations>Debug;Release</Configurations>
+		<!--Shown in the log and in the game's mod list; keep equal to ModVersion in PublishConfiguration.xml-->
+		<Version>1.5.0</Version>
 	
 		<!--The file where mod information which is required for publishing mod on PDX mods are stored-->
 		<PublishConfigurationPath>Properties\PublishConfiguration.xml</PublishConfigurationPath>
@@ -25,6 +27,12 @@
 			<Private>false</Private>
 		</Reference>
 		<Reference Include="Colossal.PSI.Common">
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="Colossal.Mathematics">
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="Colossal.UI.Binding">
 			<Private>false</Private>
 		</Reference>
 		<Reference Include="Colossal.Localization">

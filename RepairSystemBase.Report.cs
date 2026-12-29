@@ -15,8 +15,12 @@ namespace CrashRepair
         /// <summary>Logs the outcome of the instance scan or repair, writes the CSV, returns the status sentence.</summary>
         private string Report(int scanned, Dictionary<Entity, PrefabGroup> broken, string action)
         {
+            var csv = new StringBuilder();
+            csv.AppendLine("prefab_id;instance_count;sample_entity;sample_components");
             if (broken.Count == 0)
             {
+                // Written empty too: a file left from another city would mislead whoever reads it.
+                WriteReport(kObjectsCsv, csv);
                 Mod.log.Info($"Scan done: {scanned} instances checked, no instance references a missing prefab.");
                 return $"{scanned:N0} objects checked, nothing broken found.";
             }
@@ -26,8 +30,6 @@ namespace CrashRepair
 
             const int kLoggedPrefabs = 200;
             int logged = 0;
-            var csv = new StringBuilder();
-            csv.AppendLine("prefab_id;instance_count;sample_entity;sample_components");
             foreach (var pair in broken.OrderByDescending(p => p.Value.m_Count))
             {
                 string id = DescribePrefab(pair.Key);
@@ -41,7 +43,7 @@ namespace CrashRepair
             }
             if (broken.Count > kLoggedPrefabs)
                 Mod.log.Warn($"  … and {broken.Count - kLoggedPrefabs} more (see the CSV)");
-            WriteCsv("missing_prefabs_report.csv", csv);
+            WriteReport(kObjectsCsv, csv);
             return $"{total:N0} broken objects found in {scanned:N0} checked, from {broken.Count} missing or mixed-up assets. {action}.";
         }
 
@@ -50,12 +52,10 @@ namespace CrashRepair
         {
             bool scan = run.m_Options.isScan;
             var parts = new List<string>();
-            if (m_Secondary.rows.Count == 0 && m_Secondary.failedKinds.Count == 0)
-                return parts;
-
-            Mod.log.Warn($"Secondary references to missing prefabs: {m_Secondary.Summary()}");
             var csv = new StringBuilder();
             csv.AppendLine("kind;holder_entity;prefab_id;action");
+            if (m_Secondary.rows.Count > 0 || m_Secondary.failedKinds.Count > 0)
+                Mod.log.Warn($"Secondary references to missing prefabs: {m_Secondary.Summary()}");
             foreach (SecondaryReferences.Row row in m_Secondary.rows)
             {
                 string prefab = DescribePrefab(row.m_Prefab);
@@ -64,7 +64,7 @@ namespace CrashRepair
             }
             foreach (string kind in m_Secondary.failedKinds)
                 Mod.log.Warn($"Secondary reference kind '{kind}' failed, see the error above");
-            WriteCsv("secondary_references_report.csv", csv);
+            WriteReport(kSecondaryCsv, csv);
 
             string repaired = m_Secondary.Summary(SecondaryReferences.Outcome.Repaired);
             if (repaired.Length > 0)
@@ -86,30 +86,71 @@ namespace CrashRepair
         }
 
         /// <summary>
-        /// Tells the player when the "missing" content is merely disabled in the
-        /// playset, or when it was dropped from a pack that is still installed.
+        /// Which packs the missing content comes from and what a repair would remove of
+        /// each, so the player can enable or subscribe to a pack first. One status line
+        /// per pack state; the log and the page of links (<see cref="Mod.missingPacksPage"/>)
+        /// list every pack.
         /// </summary>
-        private List<string> ReportPackStates()
+        private List<string> ReportPacks(RunState run)
         {
             var lines = new List<string>();
-            m_Packs.States(out List<string> disabled, out List<string> trimmed);
-            if (disabled.Count > 0)
+            List<PackSources.Pack> packs = m_Packs.MissingPacks(
+                prefab => run.m_Broken.TryGetValue(prefab, out PrefabGroup group) ? group.m_Count : 0);
+            foreach (PackSources.Pack pack in packs)
+                Mod.log.Warn($"Missing content of {pack.m_Name} ({pack.m_State}): {pack.m_Assets} assets, {pack.m_Objects} objects in the city, {PackSources.PageUrl(pack.m_Id)}");
+            WritePackPage(packs);
+
+            void Line(PackSources.State state, string text, string advice)
             {
-                Mod.log.Warn($"Missing content belongs to subscribed but disabled packs: {string.Join(", ", disabled)}");
-                lines.Add(StatusLabel.Info($"{disabled.Count} of the missing packs are only disabled in your playset (ids {string.Join(", ", disabled)}). Enable them before you repair if you want to keep their content."));
+                List<PackSources.Pack> some = packs.Where(p => p.m_State == state).ToList();
+                if (some.Count == 0)
+                    return;
+                const int kNamed = 5;
+                string names = string.Join(", ", some.Take(kNamed).Select(p => $"{p.m_Name} ({p.m_Objects:N0} objects)"));
+                if (some.Count > kNamed)
+                    names += $" and {some.Count - kNamed} more";
+                lines.Add(StatusLabel.Info($"{text}: {names}. {advice}"));
             }
-            if (trimmed.Count > 0)
-            {
-                Mod.log.Warn($"Missing assets were removed from packs that are still installed and enabled: {string.Join(", ", trimmed)}");
-                lines.Add(StatusLabel.Info($"Some missing assets are from packs you still have enabled (ids {string.Join(", ", trimmed)}). The pack author removed or renamed them, so there is nothing to subscribe to."));
-            }
+
+            Line(PackSources.State.Disabled, "Packs that seem to be only disabled in your playset", "Enable them before you repair if you want to keep their objects.");
+            Line(PackSources.State.Gone, "Packs you no longer have", "Subscribe to them again before you repair if you want to keep their objects.");
+            Line(PackSources.State.Trimmed, "Packs you have enabled that no longer contain some of their assets", "The pack author removed or renamed them, so there is nothing to subscribe to.");
             return lines;
+        }
+
+        /// <summary>A local web page with a link to every pack; removed when nothing is missing, so it never shows another city.</summary>
+        private void WritePackPage(List<PackSources.Pack> packs)
+        {
+            Mod.missingPacksPage = null;
+            Guard.Run("Writing the missing packs page", () =>
+            {
+                if (packs.Count == 0)
+                {
+                    if (Directory.Exists(ReportFolder()))
+                        File.Delete(Path.Combine(ReportFolder(), kPacksPage));
+                    return;
+                }
+                var html = new StringBuilder();
+                html.AppendLine("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Crash Repair: missing packs</title>");
+                html.AppendLine("<style>body{font:16px sans-serif;margin:2em;max-width:60em}td,th{padding:.4em 1em .4em 0;text-align:left}</style></head><body>");
+                html.AppendLine("<h1>Missing packs</h1><p>The last scanned city uses assets of these packs, but the game could not find them. A repair removes their objects.</p>");
+                html.AppendLine("<table><tr><th>Pack</th><th>State</th><th>Missing assets</th><th>Objects in the city</th></tr>");
+                foreach (PackSources.Pack pack in packs)
+                {
+                    string state = pack.m_State == PackSources.State.Disabled ? "Disabled in your playset"
+                        : pack.m_State == PackSources.State.Trimmed ? "Enabled, but these assets are no longer in it" : "Not installed";
+                    html.AppendLine($"<tr><td><a href=\"{PackSources.PageUrl(pack.m_Id)}\">{System.Security.SecurityElement.Escape(pack.m_Name)}</a></td><td>{state}</td><td>{pack.m_Assets}</td><td>{pack.m_Objects}</td></tr>");
+                }
+                html.AppendLine("</table></body></html>");
+                Mod.missingPacksPage = WriteReport(kPacksPage, html);
+            });
         }
 
         /// <summary>Names the placeholders nothing here accounts for; says so instead of promising a clean save.</summary>
         private string ReportUnhandled()
         {
-            List<Entity> unhandled = m_Secondary.Unhandled();
+            // An asset added after the load keeps its placeholder until the next one, used or not.
+            List<Entity> unhandled = m_Secondary.Unhandled().Where(p => !IsRegisteredNow(p)).ToList();
             if (unhandled.Count == 0)
                 return string.Empty;
 
@@ -118,21 +159,25 @@ namespace CrashRepair
             return StatusLabel.Warning($"{unhandled.Count} missing assets are still used by something this mod cannot repair (see log). The \"missing content\" warning in the load menu may stay.");
         }
 
+        private const string kObjectsCsv = "missing_prefabs_report.csv";
+        private const string kSecondaryCsv = "secondary_references_report.csv";
+        private const string kPacksPage = "missing_packs.html";
+
         /// <summary>The report folder as the player sees it, relative to the game's user data folder.</summary>
         private const string kReportFolderLabel = "ModsData/" + nameof(CrashRepair);
 
         private static string ReportFolder() => Path.Combine(EnvPath.kUserDataPath, "ModsData", nameof(CrashRepair));
 
-        private void WriteCsv(string fileName, StringBuilder csv)
+        /// <summary>Writes a file into the report folder; returns its path, or null when that failed.</summary>
+        private static string WriteReport(string fileName, StringBuilder text)
         {
-            Guard.Run($"Writing {fileName}", () =>
+            string path = Path.Combine(ReportFolder(), fileName);
+            return Guard.Run($"Writing {fileName}", () =>
             {
-                string dir = ReportFolder();
-                Directory.CreateDirectory(dir);
-                string path = Path.Combine(dir, fileName);
-                File.WriteAllText(path, csv.ToString());
-                Mod.log.Info($"CSV report written to {path}");
-            });
+                Directory.CreateDirectory(ReportFolder());
+                File.WriteAllText(path, text.ToString());
+                Mod.log.Info($"Report written to {path}");
+            }) ? path : null;
         }
 
         private string PrefabOf(Entity entity) =>
@@ -201,6 +246,8 @@ namespace CrashRepair
         /// <summary>What happened to the broken objects and roads, for the status line; <paramref name="staying"/> of them are left in the save.</summary>
         private static string ObjectAction(RunState run, int staying)
         {
+            if (run.m_Reload)
+                return "Not removed, some may be back after you load the city again";
             if (run.m_Options.isScan)
                 return "These can be removed";
             if (staying == 0)

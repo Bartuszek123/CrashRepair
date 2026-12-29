@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using Colossal.Entities;
 using Colossal.Serialization.Entities;
+using Game.Areas;
 using Game.Buildings;
 using Game.City;
 using Game.Common;
@@ -57,6 +58,7 @@ namespace CrashRepair
         private const string kChirp = "chirp";
 
         private readonly EntityManager m_EntityManager;
+        private readonly SystemBase m_System;
         private readonly PrefabSystem m_PrefabSystem;
         private readonly CityConfigurationSystem m_CityConfiguration;
         private readonly ZoneBuiltRequirementSystem m_ZoneBuiltRequirement;
@@ -68,6 +70,7 @@ namespace CrashRepair
         private readonly EntityQuery m_CompanyQuery;
         private readonly EntityQuery m_UnderConstructionQuery;
         private readonly EntityQuery m_PolicyQuery;
+        private readonly EntityQuery m_DistrictRoadQuery;
         private readonly EntityQuery m_ServiceBudgetQuery;
         private readonly EntityQuery m_ChirpQuery;
         private readonly EntityQuery m_SubReplacementQuery;
@@ -80,19 +83,24 @@ namespace CrashRepair
 
         /// <summary>
         /// Some found references are left that can crash the game: missing street trees
-        /// are spawned again as broken objects every time their road is rebuilt.
+        /// are spawned again as broken objects every time their road is rebuilt, and a
+        /// pending level-up turns its building into a broken one.
         /// </summary>
-        public bool pendingCrashRisk => rows.Any(r => r.m_Outcome == Outcome.Pending && r.m_Kind == kStreetTrees);
+        public bool pendingCrashRisk => rows.Any(r => r.m_Outcome == Outcome.Pending && (r.m_Kind == kStreetTrees || r.m_Kind == kLevelUp));
         /// <summary>Kinds whose scan threw; the rest of the pass still ran.</summary>
         public readonly List<string> failedKinds = new List<string>();
         /// <summary>Holders the last run changed that need Updated (street-tree edges, policy holders).</summary>
         public readonly List<Entity> toUpdate = new List<Entity>();
+        /// <summary>Lanes whose district rules the last run changed; pathfinding has to read them again (PathfindUpdated).</summary>
+        public readonly List<Entity> toRefresh = new List<Entity>();
         /// <summary>Entities the last run wants deleted (chirps); the caller queues them with its own deletions.</summary>
         public readonly List<Entity> toDelete = new List<Entity>();
 
-        public SecondaryReferences(World world, PrefabSystem prefabSystem, CityConfigurationSystem cityConfiguration,
+        public SecondaryReferences(SystemBase system, PrefabSystem prefabSystem, CityConfigurationSystem cityConfiguration,
             PrefabVerdicts verdicts)
         {
+            m_System = system;
+            World world = system.World;
             m_EntityManager = world.EntityManager;
             m_PrefabSystem = prefabSystem;
             m_CityConfiguration = cityConfiguration;
@@ -109,6 +117,7 @@ namespace CrashRepair
             m_UnderConstructionQuery = Live(ComponentType.ReadOnly<UnderConstruction>(),
                 ComponentType.ReadOnly<Building>(), ComponentType.Exclude<Destroyed>());
             m_PolicyQuery = Live(ComponentType.ReadOnly<Policy>());
+            m_DistrictRoadQuery = Live(ComponentType.ReadOnly<BorderDistrict>(), ComponentType.ReadOnly<Game.Net.SubLane>());
             m_ServiceBudgetQuery = Live(ComponentType.ReadOnly<ServiceBudgetData>());
             m_ChirpQuery = Live(ComponentType.ReadOnly<Game.Triggers.Chirp>());
             m_SubReplacementQuery = Live(ComponentType.ReadOnly<SubReplacement>());
@@ -147,6 +156,7 @@ namespace CrashRepair
             rows.Clear();
             failedKinds.Clear();
             toUpdate.Clear();
+            toRefresh.Clear();
             toDelete.Clear();
 
             // One pass per kind: fixes when its option is on.
@@ -194,15 +204,91 @@ namespace CrashRepair
             return string.Join(", ", parts);
         }
 
-        // Modifier refresh (BuildingModifierInitializeSystem, CityModifierUpdateSystem
-        // and the district and route ones) already skips policies whose prefab has no
-        // data; Updated on the holder makes the game recompute anyway, except on the
-        // city entity, which has no Updated-driven refresh.
+        // What a policy does is saved with its holder (District.m_OptionMask, the modifier
+        // buffers) and computed again only when a policy is switched, so it would outlive
+        // the removed entry. The city is the exception: CityModifierUpdateSystem recomputes
+        // it all the time.
         private void Policies(bool fix)
         {
             List<Entity> holders = PruneBuffers<Policy>(m_PolicyQuery, (kPolicy, "removed"), p => p.m_Policy, _ => fix);
             holders.RemoveAll(h => m_EntityManager.HasComponent<Game.City.City>(h));
+            if (holders.Count == 0)
+                return;
+            RefreshPolicyEffects(holders);
+            CollectDistrictLanes(new HashSet<Entity>(holders.Where(h => m_EntityManager.HasComponent<District>(h))));
             toUpdate.AddRange(holders);
+        }
+
+        /// <summary>
+        /// Recomputes the holders' options and modifiers from the policies that remain, with the
+        /// game's own code (Game.Policies.ModifiedSystem.RefreshEffects).
+        /// </summary>
+        private void RefreshPolicyEffects(List<Entity> holders)
+        {
+            var districts = new DistrictModifierInitializeSystem.DistrictModifierRefreshData(m_System);
+            var buildings = new BuildingModifierInitializeSystem.BuildingModifierRefreshData(m_System);
+            var routes = new RouteModifierInitializeSystem.RouteModifierRefreshData(m_System);
+            foreach (Entity holder in holders)
+            {
+                DynamicBuffer<Policy> policies = m_EntityManager.GetBuffer<Policy>(holder);
+                if (m_EntityManager.TryGetComponent(holder, out District district))
+                {
+                    districts.RefreshOptions(ref district.m_OptionMask, policies);
+                    m_EntityManager.SetComponentData(holder, district);
+                }
+                if (m_EntityManager.TryGetComponent(holder, out OverlayDistrict overlay))
+                {
+                    districts.RefreshOptions(ref overlay.m_OptionMask, policies);
+                    m_EntityManager.SetComponentData(holder, overlay);
+                }
+                if (m_EntityManager.TryGetBuffer(holder, false, out DynamicBuffer<DistrictModifier> districtModifiers))
+                    districts.RefreshDistrictModifiers(districtModifiers, policies);
+                if (m_EntityManager.TryGetComponent(holder, out Building building))
+                {
+                    buildings.RefreshBuildingOptions(ref building, policies);
+                    m_EntityManager.SetComponentData(holder, building);
+                }
+                if (m_EntityManager.TryGetBuffer(holder, false, out DynamicBuffer<BuildingModifier> buildingModifiers))
+                    buildings.RefreshBuildingModifiers(buildingModifiers, policies);
+                if (m_EntityManager.TryGetComponent(holder, out Route route))
+                {
+                    routes.RefreshRouteOptions(ref route, policies);
+                    m_EntityManager.SetComponentData(holder, route);
+                }
+                if (m_EntityManager.TryGetBuffer(holder, false, out DynamicBuffer<RouteModifier> routeModifiers))
+                    routes.RefreshRouteModifiers(routeModifiers, policies);
+            }
+        }
+
+        /// <summary>
+        /// Collects the lanes that follow the traffic, speed and parking rules of these districts,
+        /// as LanePoliciesSystem does when a policy is switched. The parking rules of a single
+        /// building or a leisure district are read again the next time the city loads. A lane
+        /// whose asset lacks the data is left out: LaneDataSystem and ParkingLaneDataSystem read
+        /// it unchecked.
+        /// </summary>
+        private void CollectDistrictLanes(HashSet<Entity> districts)
+        {
+            if (districts.Count == 0)
+                return;
+            using var roads = m_DistrictRoadQuery.ToEntityArray(Allocator.Temp);
+            foreach (Entity road in roads)
+            {
+                BorderDistrict border = m_EntityManager.GetComponentData<BorderDistrict>(road);
+                if (!districts.Contains(border.m_Left) && !districts.Contains(border.m_Right))
+                    continue;
+                foreach (Game.Net.SubLane lane in m_EntityManager.GetBuffer<Game.Net.SubLane>(road, true))
+                {
+                    Entity entity = lane.m_SubLane;
+                    bool car = m_EntityManager.HasComponent<Game.Net.CarLane>(entity), parking = m_EntityManager.HasComponent<Game.Net.ParkingLane>(entity),
+                        walking = m_EntityManager.HasComponent<Game.Net.PedestrianLane>(entity);
+                    if ((!car && !parking && !walking) || !m_EntityManager.TryGetComponent(entity, out PrefabRef prefab) || IsMissing(prefab.m_Prefab))
+                        continue;
+                    if ((!car || m_EntityManager.HasComponent<CarLaneData>(prefab.m_Prefab))
+                        && (!parking || m_EntityManager.HasComponent<ParkingLaneData>(prefab.m_Prefab)))
+                        toRefresh.Add(entity);
+                }
+            }
         }
 
         /// <summary>
@@ -229,14 +315,14 @@ namespace CrashRepair
                 }
             }
 
-            var unhandled = new List<Entity>();
+            return Placeholders().Where(p => !known.Contains(p)).ToList();
+        }
+
+        /// <summary>Every placeholder the game made for an asset it could not find while loading this city.</summary>
+        public List<Entity> Placeholders()
+        {
             using var candidates = m_PlaceholderQuery.ToEntityArray(Allocator.Temp);
-            foreach (Entity candidate in candidates)
-            {
-                if (!known.Contains(candidate) && IsMissing(candidate))
-                    unhandled.Add(candidate);
-            }
-            return unhandled;
+            return candidates.ToArray().Where(IsMissing).ToList();
         }
 
         /// <summary>
@@ -293,8 +379,9 @@ namespace CrashRepair
         /// reads the prefab of an element. Returns the holders that lost an element.
         /// </summary>
         private List<Entity> PruneBuffers<T>(EntityQuery holders, (string kind, string fixWord) label,
-            System.Func<T, Entity> prefabOf, System.Func<Entity, bool> fixHolder) where T : unmanaged, IBufferElementData
+            System.Func<T, Entity> prefabOf, System.Func<Entity, bool> fixHolder, System.Func<Entity, Entity, bool> isBroken = null) where T : unmanaged, IBufferElementData
         {
+            isBroken ??= (_, prefab) => IsMissing(prefab);
             var changed = new List<Entity>();
             using var entities = holders.ToEntityArray(Allocator.Temp);
             foreach (Entity holder in entities)
@@ -305,7 +392,7 @@ namespace CrashRepair
                 for (int i = buffer.Length - 1; i >= 0; i--)
                 {
                     Entity prefab = prefabOf(buffer[i]);
-                    if (!IsMissing(prefab))
+                    if (!isBroken(holder, prefab))
                         continue;
                     Add(label.kind, holder, prefab, fix, label.fixWord);
                     if (!fix)
@@ -410,7 +497,10 @@ namespace CrashRepair
             return candidates.Count == 0 ? Entity.Null : candidates[data.m_RandomSeed.NextInt(candidates.Count)];
         }
 
-        // A level-up into a missing building prefab. m_NewPrefab must never be set to
+        // A level-up into a building prefab that is missing, has no zone or is not an object
+        // at all: BuildingConstructionSystem makes it the building's prefab without a check,
+        // so a repaired city would get a new broken building. A live target equal to the
+        // current prefab is an initial construction, judged by the instance scan. m_NewPrefab must never be set to
         // Entity.Null (that means "initial construction"); the component is removed
         // instead and the zone level statistics are rebuilt later (see
         // RebuildZoneStatistics). Enqueuing the inverse ZoneBuiltLevelUpdate would be
@@ -422,15 +512,30 @@ namespace CrashRepair
             foreach (Entity building in buildings)
             {
                 UnderConstruction construction = m_EntityManager.GetComponentData<UnderConstruction>(building);
-                if (construction.m_NewPrefab == Entity.Null || !IsMissing(construction.m_NewPrefab))
+                Entity target = construction.m_NewPrefab;
+                if (target == Entity.Null || !IsBrokenLevelUp(building, target))
                     continue;
-                Add(kLevelUp, building, construction.m_NewPrefab, fix, "cancelled");
+                Add(kLevelUp, building, target, fix, "cancelled");
                 if (!fix)
                     continue;
                 m_EntityManager.RemoveComponent<UnderConstruction>(building);
                 zoneStatisticsDirty = true;
             }
         }
+
+        private bool IsBrokenLevelUp(Entity building, Entity target)
+        {
+            if (IsMissing(target))
+                return true;
+            if (m_EntityManager.TryGetComponent(building, out PrefabRef current) && current.m_Prefab == target)
+                return false;
+            return m_Verdicts.Get(target) == PrefabVerdicts.Verdict.Zoneless
+                || IsNotAnObject(building, target);
+        }
+
+        /// <summary>A missing asset, or one of the wrong kind; Entity.Null is neither.</summary>
+        private bool IsNotAnObject(Entity holder, Entity prefab) =>
+            m_Verdicts.IsBroken(holder, prefab, PrefabVerdicts.Kind.Object, out _);
 
         /// <summary>True after a level-up was cancelled; <see cref="RebuildZoneStatistics"/> clears it.</summary>
         public bool zoneStatisticsDirty { get; private set; }
@@ -446,8 +551,8 @@ namespace CrashRepair
         {
             if (!zoneStatisticsDirty)
                 return;
-            zoneStatisticsDirty = false;
             m_ZoneBuiltRequirement.PreDeserialize(default(Context));
+            zoneStatisticsDirty = false;
         }
 
         // Deleted chirps are handled by ChirpLinkSystem's own query.
@@ -491,7 +596,7 @@ namespace CrashRepair
         private void SubReplacements(System.Func<Entity, bool> fixEdge)
         {
             toUpdate.AddRange(PruneBuffers<SubReplacement>(
-                m_SubReplacementQuery, (kStreetTrees, "reset"), r => r.m_Prefab, fixEdge));
+                m_SubReplacementQuery, (kStreetTrees, "reset"), r => r.m_Prefab, fixEdge, IsNotAnObject));
         }
 
         // TransportUsageTrackSystem sums cargo and passengers per building prefab

@@ -179,12 +179,38 @@ namespace CrashRepair
             {
                 World.DefaultGameObjectInjectionWorld
                     .GetOrCreateSystemManaged<RepairRunSystem>()
-                    .Schedule(ToOptions(), 0);
+                    .ScheduleFromButton(ToOptions());
             }
         }
 
+        /// <summary>Opens the page of links in the browser: status lines are plain text and cannot hold one.</summary>
+        [SettingsUIButton]
+        [SettingsUISection(kSection, kRepairGroup)]
+        [SettingsUIHideByCondition(typeof(Setting), nameof(HasNoMissingPacks))]
+        public bool ShowMissingPacks
+        {
+            set
+            {
+                if (!HasNoMissingPacks())
+                    UnityEngine.Application.OpenURL(new System.Uri(Mod.missingPacksPage).AbsoluteUri);
+            }
+        }
+
+        public static bool HasNoMissingPacks() => Mod.missingPacksPage == null;
+
         [SettingsUISection(kSection, kRepairGroup)]
         public bool AutoRepairOnLoad { get; set; }
+
+        [SettingsUISection(kSection, kRepairGroup)]
+        [SettingsUIDisableByCondition(typeof(Setting), nameof(AutoRepairOnLoad))]
+        public bool ShowScanNotice { get; set; }
+
+        /// <summary>Not one of the repair options: it runs while the city loads, also with the automatic repair off.</summary>
+        [SettingsUISection(kSection, kRepairGroup)]
+        public bool RestoreJunctions { get; set; }
+
+        /// <summary>The first tab's id in the options UI, which prefixes tabs with the page id.</summary>
+        internal string repairTabId => id + "." + kSection;
 
         // The "What to repair" group: what a repair (Repair now or the automatic one)
         // may change. A scan always reports everything, whatever is checked here.
@@ -277,6 +303,8 @@ namespace CrashRepair
         public override void SetDefaults()
         {
             AutoRepairOnLoad = false;
+            ShowScanNotice = true;
+            RestoreJunctions = true;
             SetOptions(true);
         }
     }
